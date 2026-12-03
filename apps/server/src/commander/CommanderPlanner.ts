@@ -9,7 +9,7 @@ import type {
   OrchestratorMcpTaskRole,
 } from "@t3tools/contracts";
 
-import { redactCommanderStrings, redactCommanderText } from "./CommanderSecrets.ts";
+import { hasSecretShape, redactCommanderStrings, redactCommanderText } from "./CommanderSecrets.ts";
 
 interface TaskTemplate {
   readonly id: string;
@@ -826,6 +826,10 @@ function buildPrompt(input: {
       );
     }
   }
+  if (input.planInput.playbook !== undefined) {
+    const preview = playbookImport(input.planInput).preview;
+    if (preview.length > 0) sections.push(`Playbook preview:\n${bulletList(preview)}`);
+  }
   if (input.planInput.constraints !== undefined) {
     sections.push(`Constraints:\n${input.planInput.constraints}`);
   }
@@ -946,11 +950,77 @@ function approvalState(
   };
 }
 
+function playbookImport(
+  planInput: OrchestratorMcpCommanderPlanInput,
+): OrchestratorMcpCommanderPlanResult["playbookImport"] {
+  const playbook = planInput.playbook;
+  if (playbook === undefined) {
+    return {
+      accepted: true,
+      rejectedReasons: [],
+      preview: [],
+      routinesPaused: [],
+      scriptsDisabled: [],
+    };
+  }
+  const texts = [
+    playbook.name,
+    ...(playbook.roles ?? []),
+    ...(playbook.promptTemplates ?? []),
+    ...(playbook.verificationCommands ?? []),
+    ...(playbook.routines ?? []).map((routine) => routine.name),
+    ...(playbook.scripts ?? []).flatMap((script) => [script.name, script.content ?? ""]),
+  ];
+  const rejectedReasons = texts.some(hasSecretShape)
+    ? ["Playbook contains secret-shaped content; import rejected."]
+    : [];
+  const accepted = rejectedReasons.length === 0;
+  return {
+    accepted,
+    rejectedReasons,
+    preview: accepted
+      ? [
+          `Playbook: ${redactCommanderText(playbook.name)}`,
+          ...(playbook.roles ?? []).map((role) => `Role: ${redactCommanderText(role)}`),
+          ...(playbook.promptTemplates ?? []).map(
+            (template) => `Prompt template: ${redactCommanderText(template)}`,
+          ),
+          ...(playbook.verificationCommands ?? []).map(
+            (command) => `Verification: ${redactCommanderText(command)}`,
+          ),
+        ]
+      : [],
+    routinesPaused: (playbook.routines ?? []).map((routine) => redactCommanderText(routine.name)),
+    scriptsDisabled: (playbook.scripts ?? []).map((script) => redactCommanderText(script.name)),
+  };
+}
+
 function sanitizePlanInput(
   planInput: OrchestratorMcpCommanderPlanInput,
 ): OrchestratorMcpCommanderPlanInput {
+  const importState = playbookImport(planInput);
   return {
     ...planInput,
+    ...(planInput.playbook === undefined || !importState.accepted
+      ? { playbook: undefined }
+      : {
+          playbook: {
+            name: redactCommanderText(planInput.playbook.name),
+            roles: [...redactCommanderStrings(planInput.playbook.roles)],
+            promptTemplates: [...redactCommanderStrings(planInput.playbook.promptTemplates)],
+            verificationCommands: [
+              ...redactCommanderStrings(planInput.playbook.verificationCommands),
+            ],
+            routines: (planInput.playbook.routines ?? []).map((routine) => ({
+              name: redactCommanderText(routine.name),
+              enabled: false,
+            })),
+            scripts: (planInput.playbook.scripts ?? []).map((script) => ({
+              name: redactCommanderText(script.name),
+              executable: false,
+            })),
+          },
+        }),
     goal: redactCommanderText(planInput.goal),
     ...(planInput.context === undefined ? {} : { context: redactCommanderText(planInput.context) }),
     ...(planInput.constraints === undefined
@@ -1246,5 +1316,6 @@ export function planCommander(input: {
       dryRunSupported: true,
     },
     approval: approvalState(planInput, input.capabilities),
+    playbookImport: playbookImport(input.planInput),
   };
 }

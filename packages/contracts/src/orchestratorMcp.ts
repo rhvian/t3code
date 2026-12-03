@@ -884,6 +884,36 @@ export const OrchestratorMcpCommanderApprovalState = Schema.Struct({
 export type OrchestratorMcpCommanderApprovalState =
   typeof OrchestratorMcpCommanderApprovalState.Type;
 
+export const OrchestratorMcpCommanderPlaybook = Schema.Struct({
+  name: Schema.String,
+  roles: Schema.optional(Schema.Array(Schema.String)),
+  promptTemplates: Schema.optional(Schema.Array(Schema.String)),
+  verificationCommands: Schema.optional(Schema.Array(Schema.String)),
+  routines: Schema.optional(
+    Schema.Array(Schema.Struct({ name: Schema.String, enabled: Schema.optional(Schema.Boolean) })),
+  ),
+  scripts: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        name: Schema.String,
+        content: Schema.optional(Schema.String),
+        executable: Schema.optional(Schema.Boolean),
+      }),
+    ),
+  ),
+});
+export type OrchestratorMcpCommanderPlaybook = typeof OrchestratorMcpCommanderPlaybook.Type;
+
+export const OrchestratorMcpCommanderPlaybookImport = Schema.Struct({
+  accepted: Schema.Boolean,
+  rejectedReasons: Schema.Array(Schema.String),
+  preview: Schema.Array(Schema.String),
+  routinesPaused: Schema.Array(Schema.String),
+  scriptsDisabled: Schema.Array(Schema.String),
+});
+export type OrchestratorMcpCommanderPlaybookImport =
+  typeof OrchestratorMcpCommanderPlaybookImport.Type;
+
 export const OrchestratorMcpCommanderPlanInput = Schema.Struct({
   runId: Schema.optional(Schema.String),
   goal: OrchestratorMcpPrompt,
@@ -915,6 +945,7 @@ export const OrchestratorMcpCommanderPlanInput = Schema.Struct({
   agentProfiles: Schema.optional(Schema.Array(OrchestratorMcpCommanderAgentProfile)),
   dryRun: Schema.optional(Schema.Boolean),
   approval: Schema.optional(OrchestratorMcpCommanderApprovalInput),
+  playbook: Schema.optional(OrchestratorMcpCommanderPlaybook),
 });
 export type OrchestratorMcpCommanderPlanInput = typeof OrchestratorMcpCommanderPlanInput.Type;
 
@@ -996,6 +1027,7 @@ export const OrchestratorMcpCommanderPlanResult = Schema.Struct({
     dryRunSupported: Schema.Boolean,
   }),
   approval: OrchestratorMcpCommanderApprovalState,
+  playbookImport: OrchestratorMcpCommanderPlaybookImport,
 });
 export type OrchestratorMcpCommanderPlanResult = typeof OrchestratorMcpCommanderPlanResult.Type;
 

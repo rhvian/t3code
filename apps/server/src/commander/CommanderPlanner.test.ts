@@ -400,6 +400,37 @@ it("caps child approval level at the parent and engine limits", () => {
   assert.equal(plan.approval.levelSource, "parent-thread");
 });
 
+it("rejects playbooks with secret-shaped content and pauses imported routines", () => {
+  const rejected = CommanderPlanner.planCommander({
+    planInput: {
+      goal: "Fix the failing parser test",
+      playbook: {
+        name: "Unsafe",
+        promptTemplates: ["Use api_key=sk-testsecret1234567890"],
+      },
+    },
+    capabilities,
+  });
+  assert.equal(rejected.playbookImport.accepted, false);
+  assert.notInclude(JSON.stringify(rejected), "sk-testsecret1234567890");
+
+  const accepted = CommanderPlanner.planCommander({
+    planInput: {
+      goal: "Fix the failing parser test",
+      playbook: {
+        name: "Parser team",
+        roles: ["reviewer"],
+        routines: [{ name: "nightly", enabled: true }],
+        scripts: [{ name: "setup.sh", content: "echo ok", executable: true }],
+      },
+    },
+    capabilities,
+  });
+  assert.equal(accepted.playbookImport.accepted, true);
+  assert.deepEqual(accepted.playbookImport.routinesPaused, ["nightly"]);
+  assert.deepEqual(accepted.playbookImport.scriptsDisabled, ["setup.sh"]);
+});
+
 it("turns feedback into completed assignments and knowledge graph edges", () => {
   const feedback = [
     {
