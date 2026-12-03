@@ -1,0 +1,385 @@
+import type {
+  OrchestratorMcpCommanderAgent,
+  OrchestratorMcpCommanderAssignment,
+  OrchestratorMcpCommanderFeedback,
+  OrchestratorMcpCommanderTaskKind,
+  OrchestratorMcpTaskRole,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as SqlSchema from "effect/sql/SqlSchema";
+
+export class CommanderAssignmentStoreError extends Schema.TaggedError<CommanderAssignmentStoreError>()(
+  "CommanderAssignmentStoreError",
+  {
+    operation: Schema.String,
+    cause: Schema.Unknown,
+  },
+) {}
+
+export interface CommanderAssignmentRecord {
+  readonly runId: string;
+  readonly assignmentId: string;
+  readonly title: string;
+  readonly kind: OrchestratorMcpCommanderTaskKind;
+  readonly role: OrchestratorMcpTaskRole;
+  readonly attempt: number;
+  readonly supersedes?: string;
+  readonly dependsOn: ReadonlyArray<string>;
+  readonly agent: OrchestratorMcpCommanderAgent;
+  readonly isolation: "shared" | "worktree";
+  readonly prompt: string;
+  readonly acceptance: ReadonlyArray<string>;
+  readonly verification: ReadonlyArray<string>;
+  readonly reportFormat: ReadonlyArray<string>;
+  readonly status: string;
+  readonly taskId?: string;
+  readonly childThreadId?: string;
+  readonly summary?: string;
+  readonly changedFiles: ReadonlyArray<string>;
+  readonly tests: ReadonlyArray<string>;
+  readonly failures: ReadonlyArray<string>;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+const AssignmentDbRow = Schema.Struct({
+  runId: Schema.String,
+  assignmentId: Schema.String,
+  title: Schema.String,
+  kind: Schema.String,
+  role: Schema.String,
+  attempt: Schema.Number,
+  supersedes: Schema.NullOr(Schema.String),
+  dependsOn: Schema.fromJsonString(Schema.Array(Schema.String)),
+  agent: Schema.fromJsonString(Schema.Unknown),
+  isolation: Schema.String,
+  prompt: Schema.String,
+  acceptance: Schema.fromJsonString(Schema.Array(Schema.String)),
+  verification: Schema.fromJsonString(Schema.Array(Schema.String)),
+  reportFormat: Schema.fromJsonString(Schema.Array(Schema.String)),
+  status: Schema.String,
+  taskId: Schema.NullOr(Schema.String),
+  childThreadId: Schema.NullOr(Schema.String),
+  summary: Schema.NullOr(Schema.String),
+  changedFiles: Schema.fromJsonString(Schema.Array(Schema.String)),
+  tests: Schema.fromJsonString(Schema.Array(Schema.String)),
+  failures: Schema.fromJsonString(Schema.Array(Schema.String)),
+  createdAt: Schema.String,
+  updatedAt: Schema.String,
+});
+
+const toRecord = (row: typeof AssignmentDbRow.Type): CommanderAssignmentRecord => ({
+  runId: row.runId,
+  assignmentId: row.assignmentId,
+  title: row.title,
+  kind: row.kind as OrchestratorMcpCommanderTaskKind,
+  role: row.role as OrchestratorMcpTaskRole,
+  attempt: row.attempt,
+  ...(row.supersedes === null ? {} : { supersedes: row.supersedes }),
+  dependsOn: row.dependsOn,
+  agent: row.agent as OrchestratorMcpCommanderAgent,
+  isolation: row.isolation === "worktree" ? "worktree" : "shared",
+  prompt: row.prompt,
+  acceptance: row.acceptance,
+  verification: row.verification,
+  reportFormat: row.reportFormat,
+  status: row.status,
+  ...(row.taskId === null ? {} : { taskId: row.taskId }),
+  ...(row.childThreadId === null ? {} : { childThreadId: row.childThreadId }),
+  ...(row.summary === null ? {} : { summary: row.summary }),
+  changedFiles: row.changedFiles,
+  tests: row.tests,
+  failures: row.failures,
+  createdAt: row.createdAt,
+  updatedAt: row.updatedAt,
+});
+
+const encodeStringArray = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
+const encodeUnknown = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
+const normalizeStatus = (status: string) => {
+  const lower = status.toLowerCase();
+  if (["completed", "complete", "passed", "pass", "done", "success"].includes(lower)) {
+    return "completed";
+  }
+  if (["failed", "failure", "error", "errored"].includes(lower)) return "failed";
+  if (["blocked", "waiting", "needs_input"].includes(lower)) return "blocked";
+  return lower;
+};
+
+export function feedbackFromRecords(
+  records: ReadonlyArray<CommanderAssignmentRecord>,
+): ReadonlyArray<OrchestratorMcpCommanderFeedback> {
+  return records.flatMap((record) =>
+    record.summary === undefined
+      ? []
+      : [
+          {
+            assignmentId: record.assignmentId,
+            status: record.status,
+            summary: record.summary,
+            providerInstanceId: record.agent.providerInstanceId,
+            model: record.agent.model,
+            changedFiles: [...record.changedFiles],
+            tests: [...record.tests],
+            failures: [...record.failures],
+          },
+        ],
+  );
+}
+
+export class CommanderAssignmentStore extends Context.Service<
+  CommanderAssignmentStore,
+  {
+    readonly ensureRun: (input: {
+      readonly runId: string;
+      readonly environmentId: string;
+      readonly parentThreadId: string;
+      readonly goal: string;
+      readonly context?: string;
+      readonly constraints?: string;
+      readonly now: string;
+    }) => Effect.Effect<void, CommanderAssignmentStoreError>;
+    readonly listAssignments: (
+      runId: string,
+    ) => Effect.Effect<ReadonlyArray<CommanderAssignmentRecord>, CommanderAssignmentStoreError>;
+    readonly upsertAssignments: (input: {
+      readonly runId: string;
+      readonly assignments: ReadonlyArray<OrchestratorMcpCommanderAssignment>;
+      readonly now: string;
+    }) => Effect.Effect<void, CommanderAssignmentStoreError>;
+    readonly recordFeedback: (input: {
+      readonly runId: string;
+      readonly feedback: ReadonlyArray<OrchestratorMcpCommanderFeedback>;
+      readonly now: string;
+    }) => Effect.Effect<void, CommanderAssignmentStoreError>;
+    readonly recordDispatch: (input: {
+      readonly runId: string;
+      readonly assignmentId: string;
+      readonly taskId: string;
+      readonly childThreadId: string | null;
+      readonly status: string;
+      readonly now: string;
+    }) => Effect.Effect<void, CommanderAssignmentStoreError>;
+    readonly recordDispatchFailure: (input: {
+      readonly runId: string;
+      readonly assignmentId: string;
+      readonly message: string;
+      readonly now: string;
+    }) => Effect.Effect<void, CommanderAssignmentStoreError>;
+  }
+>()("t3/commander/CommanderAssignmentStore") {}
+
+const make = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+
+  const listRows = SqlSchema.findAll({
+    Request: Schema.Struct({ runId: Schema.String }),
+    Result: AssignmentDbRow,
+    execute: ({ runId }) => sql`
+      SELECT
+        run_id AS "runId",
+        assignment_id AS "assignmentId",
+        title AS "title",
+        kind AS "kind",
+        role AS "role",
+        attempt AS "attempt",
+        supersedes AS "supersedes",
+        depends_on AS "dependsOn",
+        agent AS "agent",
+        isolation AS "isolation",
+        prompt AS "prompt",
+        acceptance AS "acceptance",
+        verification AS "verification",
+        report_format AS "reportFormat",
+        status AS "status",
+        task_id AS "taskId",
+        child_thread_id AS "childThreadId",
+        summary AS "summary",
+        changed_files AS "changedFiles",
+        tests AS "tests",
+        failures AS "failures",
+        created_at AS "createdAt",
+        updated_at AS "updatedAt"
+      FROM commander_assignments
+      WHERE run_id = ${runId}
+      ORDER BY attempt, assignment_id
+    `,
+  });
+
+  const mapError = (operation: string) => (cause: unknown) =>
+    new CommanderAssignmentStoreError({ operation, cause });
+
+  const event = (input: {
+    readonly runId: string;
+    readonly assignmentId: string;
+    readonly eventType: string;
+    readonly detail: string;
+    readonly now: string;
+  }) => sql`
+    INSERT INTO commander_assignment_events (run_id, assignment_id, event_type, detail, created_at)
+    VALUES (${input.runId}, ${input.assignmentId}, ${input.eventType}, ${input.detail}, ${input.now})
+  `;
+
+  return CommanderAssignmentStore.of({
+    ensureRun: Effect.fn("CommanderAssignmentStore.ensureRun")(function (input) {
+      return sql`
+        INSERT INTO commander_runs (
+          run_id, environment_id, parent_thread_id, goal, context, constraints, created_at, updated_at
+        )
+        VALUES (
+          ${input.runId}, ${input.environmentId}, ${input.parentThreadId}, ${input.goal},
+          ${input.context ?? null}, ${input.constraints ?? null}, ${input.now}, ${input.now}
+        )
+        ON CONFLICT (run_id) DO UPDATE SET
+          goal = excluded.goal,
+          context = excluded.context,
+          constraints = excluded.constraints,
+          updated_at = excluded.updated_at
+      `.pipe(Effect.mapError(mapError("ensureRun")), Effect.asVoid);
+    }),
+
+    listAssignments: Effect.fn("CommanderAssignmentStore.listAssignments")(function (runId) {
+      return listRows({ runId }).pipe(
+        Effect.map((rows) => rows.map(toRecord)),
+        Effect.mapError(mapError("listAssignments")),
+      );
+    }),
+
+    upsertAssignments: Effect.fn("CommanderAssignmentStore.upsertAssignments")(function (input) {
+      return sql
+        .withTransaction(
+          Effect.forEach(
+            input.assignments,
+            (assignment) => sql`
+              INSERT INTO commander_assignments (
+                run_id, assignment_id, title, kind, role, attempt, supersedes, depends_on,
+                agent, isolation, prompt, acceptance, verification, report_format, status,
+                changed_files, tests, failures, created_at, updated_at
+              )
+              VALUES (
+                ${input.runId}, ${assignment.id}, ${assignment.title}, ${assignment.kind},
+                ${assignment.role}, ${assignment.attempt}, ${assignment.supersedes ?? null},
+                ${encodeStringArray(assignment.dependsOn)}, ${encodeUnknown(assignment.agent)},
+                ${assignment.isolation}, ${assignment.prompt}, ${encodeStringArray(assignment.acceptance)},
+                ${encodeStringArray(assignment.verification)}, ${encodeStringArray(assignment.reportFormat)},
+                'planned', '[]', '[]', '[]', ${input.now}, ${input.now}
+              )
+              ON CONFLICT (run_id, assignment_id) DO UPDATE SET
+                title = excluded.title,
+                kind = excluded.kind,
+                role = excluded.role,
+                attempt = excluded.attempt,
+                supersedes = excluded.supersedes,
+                depends_on = excluded.depends_on,
+                agent = excluded.agent,
+                isolation = excluded.isolation,
+                prompt = excluded.prompt,
+                acceptance = excluded.acceptance,
+                verification = excluded.verification,
+                report_format = excluded.report_format,
+                status = CASE
+                  WHEN commander_assignments.status IN ('dispatched', 'completed', 'failed', 'blocked')
+                  THEN commander_assignments.status
+                  ELSE 'planned'
+                END,
+                updated_at = excluded.updated_at
+            `,
+            { discard: true },
+          ),
+        )
+        .pipe(Effect.mapError(mapError("upsertAssignments")), Effect.asVoid);
+    }),
+
+    recordFeedback: Effect.fn("CommanderAssignmentStore.recordFeedback")(function (input) {
+      return sql
+        .withTransaction(
+          Effect.forEach(
+            input.feedback,
+            (item) =>
+              Effect.gen(function* () {
+                yield* sql`
+                  UPDATE commander_assignments
+                  SET
+                    status = ${normalizeStatus(item.status)},
+                    summary = ${item.summary},
+                    changed_files = ${encodeStringArray(item.changedFiles ?? [])},
+                    tests = ${encodeStringArray(item.tests ?? [])},
+                    failures = ${encodeStringArray(item.failures ?? [])},
+                    updated_at = ${input.now}
+                  WHERE run_id = ${input.runId} AND assignment_id = ${item.assignmentId}
+                `;
+                yield* event({
+                  runId: input.runId,
+                  assignmentId: item.assignmentId,
+                  eventType: "feedback",
+                  detail: `${item.status}: ${item.summary}`,
+                  now: input.now,
+                });
+              }),
+            { discard: true },
+          ),
+        )
+        .pipe(Effect.mapError(mapError("recordFeedback")), Effect.asVoid);
+    }),
+
+    recordDispatch: Effect.fn("CommanderAssignmentStore.recordDispatch")(function (input) {
+      return sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* sql`
+              UPDATE commander_assignments
+              SET
+                status = 'dispatched',
+                task_id = ${input.taskId},
+                child_thread_id = ${input.childThreadId},
+                summary = ${input.status},
+                updated_at = ${input.now}
+              WHERE run_id = ${input.runId} AND assignment_id = ${input.assignmentId}
+            `;
+            yield* event({
+              runId: input.runId,
+              assignmentId: input.assignmentId,
+              eventType: "dispatched",
+              detail: `${input.taskId}:${input.status}`,
+              now: input.now,
+            });
+          }),
+        )
+        .pipe(Effect.mapError(mapError("recordDispatch")), Effect.asVoid);
+    }),
+
+    recordDispatchFailure: Effect.fn("CommanderAssignmentStore.recordDispatchFailure")(
+      function (input) {
+        return sql
+          .withTransaction(
+            Effect.gen(function* () {
+              yield* sql`
+                UPDATE commander_assignments
+                SET
+                  status = 'blocked',
+                  summary = ${input.message},
+                  failures = ${encodeStringArray([input.message])},
+                  updated_at = ${input.now}
+                WHERE run_id = ${input.runId} AND assignment_id = ${input.assignmentId}
+              `;
+              yield* event({
+                runId: input.runId,
+                assignmentId: input.assignmentId,
+                eventType: "dispatch_failed",
+                detail: input.message,
+                now: input.now,
+              });
+            }),
+          )
+          .pipe(Effect.mapError(mapError("recordDispatchFailure")), Effect.asVoid);
+      },
+    ),
+  });
+});
+
+export const layer = Layer.effect(CommanderAssignmentStore, make);

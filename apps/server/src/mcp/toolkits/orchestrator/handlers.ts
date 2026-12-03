@@ -1,8 +1,13 @@
 import {
+  NodeId,
   OrchestratorMcpFailure,
+  ThreadId,
   type OrchestratorMcpCommanderDispatchResult,
+  type OrchestratorMcpCommanderFeedback,
+  type OrchestratorMcpCommanderPlanInput,
 } from "@t3tools/contracts";
 import { OrchestratorToolkit } from "./tools.ts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 
@@ -16,14 +21,90 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as ThreadMetadataMcpService from "../../ThreadMetadataMcpService.ts";
 import * as CommanderPlanner from "../../../commander/CommanderPlanner.ts";
+import * as CommanderAssignmentStore from "../../../commander/CommanderAssignmentStore.ts";
 
-const commanderRequestId = (assignmentId: string, prompt: string) => {
+const hashText = (text: string) => {
   let hash = 5381;
-  for (let index = 0; index < prompt.length; index += 1) {
-    hash = ((hash << 5) + hash + prompt.charCodeAt(index)) >>> 0;
+  for (let index = 0; index < text.length; index += 1) {
+    hash = ((hash << 5) + hash + text.charCodeAt(index)) >>> 0;
   }
-  return `commander:${assignmentId}:${hash.toString(36)}`;
+  return hash.toString(36);
 };
+
+const commanderRequestId = (runId: string, assignmentId: string, prompt: string) =>
+  `commander:${hashText(runId)}:${assignmentId}:${hashText(prompt)}`;
+
+const commanderRunId = (
+  scope: McpInvocationContext.McpThreadInvocationScope,
+  input: OrchestratorMcpCommanderPlanInput,
+) =>
+  input.runId ??
+  `commander:${scope.environmentId}:${scope.thread.threadId}:${hashText(
+    [input.goal, input.context ?? "", input.constraints ?? "", input.risk ?? ""].join("\0"),
+  )}`;
+
+const mergeFeedback = (
+  stored: ReadonlyArray<OrchestratorMcpCommanderFeedback>,
+  incoming: ReadonlyArray<OrchestratorMcpCommanderFeedback> | undefined,
+) => {
+  const byAssignment = new Map<string, OrchestratorMcpCommanderFeedback>();
+  for (const item of stored) byAssignment.set(item.assignmentId, item);
+  for (const item of incoming ?? []) byAssignment.set(item.assignmentId, item);
+  return [...byAssignment.values()];
+};
+
+const derivePerformance = (
+  records: ReadonlyArray<CommanderAssignmentStore.CommanderAssignmentRecord>,
+): OrchestratorMcpCommanderPlanInput["agentPerformance"] => {
+  const byAgent = new Map<
+    string,
+    {
+      providerInstanceId: CommanderAssignmentStore.CommanderAssignmentRecord["agent"]["providerInstanceId"];
+      model: string;
+      kind: CommanderAssignmentStore.CommanderAssignmentRecord["kind"];
+      successes: number;
+      failures: number;
+      lastOutcome: string;
+    }
+  >();
+  for (const record of records) {
+    if (record.status !== "completed" && record.status !== "failed") continue;
+    const key = `${record.agent.providerInstanceId}:${record.agent.model}:${record.kind}`;
+    const current = byAgent.get(key) ?? {
+      providerInstanceId: record.agent.providerInstanceId,
+      model: record.agent.model,
+      kind: record.kind,
+      successes: 0,
+      failures: 0,
+      lastOutcome: record.status,
+    };
+    if (record.status === "completed") current.successes += 1;
+    if (record.status === "failed") current.failures += 1;
+    current.lastOutcome = record.status;
+    byAgent.set(key, current);
+  }
+  return [...byAgent.values()];
+};
+
+const toAssignmentState = (
+  record: CommanderAssignmentStore.CommanderAssignmentRecord,
+): OrchestratorMcpCommanderDispatchResult["assignments"][number] => ({
+  assignmentId: record.assignmentId,
+  status: record.status,
+  attempt: record.attempt,
+  ...(record.supersedes === undefined ? {} : { supersedes: record.supersedes }),
+  ...(record.taskId === undefined ? {} : { taskId: NodeId.make(record.taskId) }),
+  ...(record.childThreadId === undefined
+    ? {}
+    : { childThreadId: ThreadId.make(record.childThreadId) }),
+  ...(record.summary === undefined ? {} : { summary: record.summary }),
+});
+
+const storeFailure = (error: CommanderAssignmentStore.CommanderAssignmentStoreError) =>
+  new OrchestratorMcpFailure({
+    code: "orchestration_error",
+    message: `Commander assignment store failed during ${error.operation}.`,
+  });
 
 const handlers = {
   orchestrator_capabilities: McpToolAccess.reads((input) =>
@@ -52,14 +133,72 @@ const handlers = {
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const store = yield* CommanderAssignmentStore.CommanderAssignmentStore;
+      const threadScope = yield* McpInvocationContext.requireThreadScope(
+        scope,
+        "commander_dispatch",
+      );
       const capabilities = yield* service.capabilities(scope, {});
-      const plan = CommanderPlanner.planCommander({ planInput: input, capabilities });
-      const completed = CommanderPlanner.completedAssignmentIds(input.feedback);
+      const runId = commanderRunId(threadScope, input);
+      const now = DateTime.formatIso(yield* DateTime.now);
+      yield* store
+        .ensureRun({
+          runId,
+          environmentId: scope.environmentId,
+          parentThreadId: threadScope.thread.threadId,
+          goal: input.goal,
+          ...(input.context === undefined ? {} : { context: input.context }),
+          ...(input.constraints === undefined ? {} : { constraints: input.constraints }),
+          now,
+        })
+        .pipe(Effect.mapError(storeFailure));
+      const storedBefore = yield* store.listAssignments(runId).pipe(Effect.mapError(storeFailure));
+      const feedback = mergeFeedback(
+        CommanderAssignmentStore.feedbackFromRecords(storedBefore),
+        input.feedback,
+      );
+      const planInput: OrchestratorMcpCommanderPlanInput = {
+        ...input,
+        runId,
+        feedback,
+        ...(input.agentPerformance === undefined
+          ? { agentPerformance: derivePerformance(storedBefore) }
+          : {}),
+      };
+      const plan = CommanderPlanner.planCommander({ planInput, capabilities });
+      yield* store
+        .upsertAssignments({ runId, assignments: plan.assignments, now })
+        .pipe(Effect.mapError(storeFailure));
+      yield* store.recordFeedback({ runId, feedback, now }).pipe(Effect.mapError(storeFailure));
+      const stored = yield* store.listAssignments(runId).pipe(Effect.mapError(storeFailure));
+      const storedById = new Map(stored.map((record) => [record.assignmentId, record]));
+      const completed = CommanderPlanner.completedAssignmentIds(feedback);
       const ready = CommanderPlanner.readyAssignments(plan, completed, input.maxParallel);
       const dispatchedResults: Array<OrchestratorMcpCommanderDispatchResult["dispatched"][number]> =
         [];
       const failures: Array<{ readonly assignmentId: string; readonly message: string }> = [];
       for (const assignment of ready) {
+        const existing = storedById.get(assignment.id);
+        if (existing?.taskId !== undefined && existing.status === "dispatched") {
+          dispatchedResults.push({
+            assignmentId: assignment.id,
+            taskId: NodeId.make(existing.taskId),
+            childThreadId:
+              existing.childThreadId === undefined ? null : ThreadId.make(existing.childThreadId),
+            status:
+              existing.summary === "queued" ||
+              existing.summary === "starting" ||
+              existing.summary === "running" ||
+              existing.summary === "waiting" ||
+              existing.summary === "completed" ||
+              existing.summary === "failed" ||
+              existing.summary === "cancelled" ||
+              existing.summary === "interrupted"
+                ? existing.summary
+                : "queued",
+          });
+          continue;
+        }
         const result = yield* service
           .delegateTask(scope, {
             task: assignment.prompt,
@@ -71,7 +210,7 @@ const handlers = {
             role: assignment.role,
             isolation: assignment.isolation,
             mode: "async",
-            clientRequestId: commanderRequestId(assignment.id, assignment.prompt),
+            clientRequestId: commanderRequestId(runId, assignment.id, assignment.prompt),
           })
           .pipe(Effect.result);
         if (Result.isSuccess(result)) {
@@ -81,13 +220,34 @@ const handlers = {
             childThreadId: result.success.childThreadId,
             status: result.success.status,
           });
+          yield* store
+            .recordDispatch({
+              runId,
+              assignmentId: assignment.id,
+              taskId: result.success.taskId,
+              childThreadId: result.success.childThreadId,
+              status: result.success.status,
+              now,
+            })
+            .pipe(Effect.mapError(storeFailure));
         } else {
           failures.push({ assignmentId: assignment.id, message: result.failure.message });
+          yield* store
+            .recordDispatchFailure({
+              runId,
+              assignmentId: assignment.id,
+              message: result.failure.message,
+              now,
+            })
+            .pipe(Effect.mapError(storeFailure));
         }
       }
       const dispatchedIds = new Set(dispatchedResults.map((item) => item.assignmentId));
+      const assignments = yield* store.listAssignments(runId).pipe(Effect.mapError(storeFailure));
       return {
+        runId,
         plan,
+        assignments: assignments.map(toAssignmentState),
         dispatched: dispatchedResults,
         deferred: plan.assignments
           .filter(
