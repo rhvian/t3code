@@ -105,6 +105,82 @@ it("builds assignment prompts with acceptance, verification, and report format",
   assert.include(prompt, "Do not add cloud services.");
 });
 
+it("uses agent performance when matching work", () => {
+  const plan = CommanderPlanner.planCommander({
+    planInput: {
+      goal: "Fix the failing parser test",
+      agentPerformance: [
+        {
+          providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+          model: "sonnet",
+          kind: "implementation",
+          successes: 5,
+          failures: 0,
+          lastOutcome: "completed",
+        },
+        {
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          model: "gpt-5",
+          kind: "implementation",
+          successes: 0,
+          failures: 5,
+          lastOutcome: "failed",
+        },
+      ],
+    },
+    capabilities,
+  });
+
+  const fix = plan.assignments.find((assignment) => assignment.id === "fix");
+  assert.equal(fix?.agent.model, "sonnet");
+  assert.include(
+    plan.agentScores.map((score) => `${score.kind}:${score.model}`),
+    "implementation:sonnet",
+  );
+});
+
+it("creates a retry assignment after failed feedback and merges the prior graph", () => {
+  const feedback = [
+    {
+      assignmentId: "recon",
+      status: "failed",
+      summary: "The first reproduction used the wrong fixture.",
+      providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "opus",
+      changedFiles: ["src/parser.ts"],
+      failures: ["fixture mismatch"],
+    },
+  ];
+  const plan = CommanderPlanner.planCommander({
+    planInput: {
+      goal: "Fix the failing parser test",
+      feedback,
+      priorGraph: {
+        nodes: [{ id: "module:parser", kind: "module", label: "Parser" }],
+        edges: [{ from: "module:parser", to: "goal", kind: "informs" }],
+      },
+    },
+    capabilities,
+  });
+
+  const retry = plan.assignments.find((assignment) => assignment.id === "recon-retry-1");
+  assert.equal(retry?.attempt, 2);
+  assert.equal(retry?.supersedes, "recon");
+  assert.notEqual(retry?.agent.model, "opus");
+  assert.deepEqual(
+    CommanderPlanner.readyAssignments(plan, new Set(), 3).map((assignment) => assignment.id),
+    ["recon-retry-1"],
+  );
+  assert.include(
+    plan.knowledgeGraph.nodes.map((node) => node.id),
+    "module:parser",
+  );
+  assert.include(
+    plan.knowledgeGraph.edges.map((edge) => `${edge.from}->${edge.to}:${edge.kind}`),
+    "assignment:recon->file:src/parser.ts:changed",
+  );
+});
+
 it("turns feedback into completed assignments and knowledge graph edges", () => {
   const feedback = [
     {

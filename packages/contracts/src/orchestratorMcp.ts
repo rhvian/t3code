@@ -737,11 +737,24 @@ export const OrchestratorMcpCommanderFeedback = Schema.Struct({
   assignmentId: Schema.String,
   status: Schema.String,
   summary: Schema.String,
+  providerInstanceId: Schema.optional(ProviderInstanceId),
+  model: Schema.optional(Schema.String),
   changedFiles: Schema.optional(Schema.Array(Schema.String)),
   tests: Schema.optional(Schema.Array(Schema.String)),
   failures: Schema.optional(Schema.Array(Schema.String)),
 });
 export type OrchestratorMcpCommanderFeedback = typeof OrchestratorMcpCommanderFeedback.Type;
+
+export const OrchestratorMcpCommanderAgentPerformance = Schema.Struct({
+  providerInstanceId: ProviderInstanceId,
+  model: Schema.String,
+  kind: Schema.optional(OrchestratorMcpCommanderTaskKind),
+  successes: NonNegativeInt,
+  failures: NonNegativeInt,
+  lastOutcome: Schema.optional(Schema.String),
+});
+export type OrchestratorMcpCommanderAgentPerformance =
+  typeof OrchestratorMcpCommanderAgentPerformance.Type;
 
 export const OrchestratorMcpCommanderKnowledge = Schema.Struct({
   id: Schema.String,
@@ -759,6 +772,22 @@ export const OrchestratorMcpCommanderPlanInput = Schema.Struct({
   risk: Schema.optional(Schema.Literals(["low", "medium", "high"])),
   feedback: Schema.optional(Schema.Array(OrchestratorMcpCommanderFeedback)),
   knowledge: Schema.optional(Schema.Array(OrchestratorMcpCommanderKnowledge)),
+  priorGraph: Schema.optional(
+    Schema.Struct({
+      nodes: Schema.Array(
+        Schema.Struct({
+          id: Schema.String,
+          kind: Schema.String,
+          label: Schema.String,
+          detail: Schema.optional(Schema.String),
+        }),
+      ),
+      edges: Schema.Array(
+        Schema.Struct({ from: Schema.String, to: Schema.String, kind: Schema.String }),
+      ),
+    }),
+  ),
+  agentPerformance: Schema.optional(Schema.Array(OrchestratorMcpCommanderAgentPerformance)),
 });
 export type OrchestratorMcpCommanderPlanInput = typeof OrchestratorMcpCommanderPlanInput.Type;
 
@@ -776,6 +805,8 @@ export const OrchestratorMcpCommanderAssignment = Schema.Struct({
   title: Schema.String,
   kind: OrchestratorMcpCommanderTaskKind,
   role: OrchestratorMcpTaskRole,
+  attempt: PositiveInt,
+  supersedes: Schema.optional(Schema.String),
   dependsOn: Schema.Array(Schema.String),
   agent: OrchestratorMcpCommanderAgent,
   isolation: Schema.Literals(["shared", "worktree"]),
@@ -803,10 +834,20 @@ export const OrchestratorMcpCommanderKnowledgeEdge = Schema.Struct({
 export type OrchestratorMcpCommanderKnowledgeEdge =
   typeof OrchestratorMcpCommanderKnowledgeEdge.Type;
 
+export const OrchestratorMcpCommanderAgentScore = Schema.Struct({
+  providerInstanceId: ProviderInstanceId,
+  model: Schema.String,
+  kind: OrchestratorMcpCommanderTaskKind,
+  score: Schema.Number,
+  reason: Schema.String,
+});
+export type OrchestratorMcpCommanderAgentScore = typeof OrchestratorMcpCommanderAgentScore.Type;
+
 export const OrchestratorMcpCommanderPlanResult = Schema.Struct({
   goal: Schema.String,
   summary: Schema.String,
   assignments: Schema.Array(OrchestratorMcpCommanderAssignment),
+  agentScores: Schema.Array(OrchestratorMcpCommanderAgentScore),
   waves: Schema.Array(Schema.Array(Schema.String)),
   knowledgeGraph: Schema.Struct({
     nodes: Schema.Array(OrchestratorMcpCommanderKnowledgeNode),

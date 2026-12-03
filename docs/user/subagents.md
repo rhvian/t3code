@@ -13,7 +13,7 @@ T3 Code supports running parallel agents—either spawned natively by a provider
 
 ## Commander dispatch
 
-`commander_plan` turns a local coding goal into a task graph with agent matches, assignment prompts, waves, and a knowledge graph. `commander_dispatch` starts the ready wave through `delegate_task` and returns the dispatched task ids plus deferred assignments. After a wave finishes, pass its status, changed files, tests, and failures back as feedback so the next plan can replan dependent work with the updated graph.
+`commander_plan` turns a local coding goal into a task graph with agent matches, assignment prompts, waves, agent scores, and a knowledge graph. `commander_dispatch` starts the ready wave through `delegate_task` and returns the dispatched task ids plus deferred assignments. After a wave finishes, pass its status, changed files, tests, and failures back as feedback, pass the returned graph back as `priorGraph`, and pass recorded successes and failures as `agentPerformance`. Failed feedback creates a retry assignment that supersedes the failed attempt and must complete before dependent work proceeds.
 
 ## Follow and manage subagents
 

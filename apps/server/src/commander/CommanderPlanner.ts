@@ -14,6 +14,8 @@ interface TaskTemplate {
   readonly title: string;
   readonly kind: OrchestratorMcpCommanderTaskKind;
   readonly role: OrchestratorMcpTaskRole;
+  readonly attempt?: number;
+  readonly supersedes?: string;
   readonly dependsOn: ReadonlyArray<string>;
   readonly objective: string;
   readonly acceptance: ReadonlyArray<string>;
@@ -353,10 +355,35 @@ function candidates(
   return runnable.length > 0 ? runnable : all;
 }
 
+function performanceScore(
+  kind: OrchestratorMcpCommanderTaskKind,
+  candidate: AgentCandidate,
+  performance: OrchestratorMcpCommanderPlanInput["agentPerformance"],
+): number {
+  let score = 0;
+  for (const entry of performance ?? []) {
+    if (entry.providerInstanceId !== candidate.provider.providerInstanceId) continue;
+    if (entry.model !== candidate.modelId) continue;
+    if (entry.kind !== undefined && entry.kind !== kind) continue;
+    const total = entry.successes + entry.failures;
+    if (total > 0) score += Math.round((entry.successes / total) * 24);
+    score += Math.min(entry.successes, 5) * 2;
+    score -= Math.min(entry.failures, 5) * 4;
+    if (
+      entry.lastOutcome !== undefined &&
+      ["failed", "failure", "blocked", "error"].includes(entry.lastOutcome.toLowerCase())
+    ) {
+      score -= 8;
+    }
+  }
+  return score;
+}
+
 function scoreCandidate(
   kind: OrchestratorMcpCommanderTaskKind,
   candidate: AgentCandidate,
   capabilities: OrchestratorMcpCapabilitiesResult,
+  performance: OrchestratorMcpCommanderPlanInput["agentPerformance"],
 ): number {
   const text =
     `${candidate.provider.driverKind} ${candidate.provider.displayName ?? ""} ${candidate.modelId} ${candidate.modelLabel ?? ""}`.toLowerCase();
@@ -395,28 +422,88 @@ function scoreCandidate(
     add(["haiku", "mini", "flash", "lite"], 8);
     add(["claude", "codex"], 6);
   }
-  return score;
+  return score + performanceScore(kind, candidate, performance);
 }
 
-function chooseAgent(
-  kind: OrchestratorMcpCommanderTaskKind,
-  capabilities: OrchestratorMcpCapabilitiesResult,
-): OrchestratorMcpCommanderAssignment["agent"] | undefined {
-  const ranked = candidates(capabilities)
+function chooseAgent(input: {
+  readonly kind: OrchestratorMcpCommanderTaskKind;
+  readonly capabilities: OrchestratorMcpCapabilitiesResult;
+  readonly performance: OrchestratorMcpCommanderPlanInput["agentPerformance"];
+  readonly exclude?: { readonly providerInstanceId: string; readonly model: string } | undefined;
+}):
+  | { readonly agent: OrchestratorMcpCommanderAssignment["agent"]; readonly score: number }
+  | undefined {
+  const ranked = candidates(input.capabilities)
     .map((candidate) => ({
       candidate,
-      score: scoreCandidate(kind, candidate, capabilities),
+      score: scoreCandidate(input.kind, candidate, input.capabilities, input.performance),
     }))
     .sort((left, right) => right.score - left.score);
-  const chosen = ranked[0]?.candidate;
+  const chosen =
+    ranked.find(
+      (entry) =>
+        input.exclude === undefined ||
+        entry.candidate.provider.providerInstanceId !== input.exclude.providerInstanceId ||
+        entry.candidate.modelId !== input.exclude.model,
+    ) ?? ranked[0];
   if (chosen === undefined) return undefined;
+  const candidate = chosen.candidate;
   return {
-    providerInstanceId: chosen.provider.providerInstanceId,
-    driverKind: chosen.provider.driverKind,
-    displayName: chosen.provider.displayName,
-    model: chosen.modelId,
-    reason: `Best available match for ${kind} work from orchestrator_capabilities.`,
+    score: chosen.score,
+    agent: {
+      providerInstanceId: candidate.provider.providerInstanceId,
+      driverKind: candidate.provider.driverKind,
+      displayName: candidate.provider.displayName,
+      model: candidate.modelId,
+      reason: `Score ${chosen.score} for ${input.kind} work from capabilities and recorded agent performance.`,
+    },
   };
+}
+
+const failedFeedbackByAssignment = (
+  feedback: ReadonlyArray<OrchestratorMcpCommanderFeedback> | undefined,
+) =>
+  new Map(
+    (feedback ?? [])
+      .filter((item) =>
+        ["failed", "failure", "blocked", "error"].includes(item.status.toLowerCase()),
+      )
+      .map((item) => [item.assignmentId, item]),
+  );
+
+function templatesWithRetries(
+  planInput: OrchestratorMcpCommanderPlanInput,
+): ReadonlyArray<TaskTemplate> {
+  const base = classifyGoal(planInput.goal);
+  const failed = failedFeedbackByAssignment(planInput.feedback);
+  if (failed.size === 0) return base;
+  const retryIdByOriginal = new Map<string, string>();
+  const retries: Array<TaskTemplate> = [];
+  for (const template of base) {
+    const feedback = failed.get(template.id);
+    if (feedback === undefined) continue;
+    const retryId = `${template.id}-retry-1`;
+    retryIdByOriginal.set(template.id, retryId);
+    retries.push({
+      ...template,
+      id: retryId,
+      title: `Retry: ${template.title}`,
+      attempt: 2,
+      supersedes: template.id,
+      objective: `${template.objective} The previous attempt failed: ${feedback.summary} Change the approach, address the failure directly, and do not repeat the same failing path.`,
+      acceptance: [
+        ...template.acceptance,
+        "The retry explains what changed from the failed attempt and why the failure should not recur.",
+      ],
+    });
+  }
+  const rewritten = base.map((template) => ({
+    ...template,
+    dependsOn: template.dependsOn.map(
+      (dependency) => retryIdByOriginal.get(dependency) ?? dependency,
+    ),
+  }));
+  return [...rewritten, ...retries];
 }
 
 function bulletList(items: ReadonlyArray<string>): string {
@@ -456,6 +543,14 @@ function buildPrompt(input: {
         feedback.map((item) => `${item.assignmentId} (${item.status}): ${item.summary}`),
       )}`,
     );
+  }
+  if (input.template.supersedes !== undefined) {
+    const failed = feedback.find((item) => item.assignmentId === input.template.supersedes);
+    if (failed !== undefined) {
+      sections.push(
+        `Retry context:\nPrevious assignment ${failed.assignmentId} ended as ${failed.status}: ${failed.summary}`,
+      );
+    }
   }
   if (input.planInput.constraints !== undefined) {
     sections.push(`Constraints:\n${input.planInput.constraints}`);
@@ -510,8 +605,13 @@ export function readyAssignments(
   maxParallel: number | undefined,
 ): ReadonlyArray<OrchestratorMcpCommanderAssignment> {
   const limit = Math.min(8, Math.max(1, maxParallel ?? 3));
+  const superseded = new Set(
+    plan.assignments.flatMap((assignment) =>
+      assignment.supersedes === undefined ? [] : [assignment.supersedes],
+    ),
+  );
   return plan.assignments
-    .filter((assignment) => !completed.has(assignment.id))
+    .filter((assignment) => !completed.has(assignment.id) && !superseded.has(assignment.id))
     .filter((assignment) => assignment.dependsOn.every((dependency) => completed.has(dependency)))
     .slice(0, limit);
 }
@@ -520,16 +620,38 @@ export function planCommander(input: {
   readonly planInput: OrchestratorMcpCommanderPlanInput;
   readonly capabilities: OrchestratorMcpCapabilitiesResult;
 }): OrchestratorMcpCommanderPlanResult {
-  const templates = classifyGoal(input.planInput.goal);
+  const templates = templatesWithRetries(input.planInput);
+  const failed = failedFeedbackByAssignment(input.planInput.feedback);
+  const agentScores = new Map<string, OrchestratorMcpCommanderPlanResult["agentScores"][number]>();
   const assignments = templates.flatMap((template) => {
-    const agent = chooseAgent(template.kind, input.capabilities);
-    if (agent === undefined) return [];
+    const failedFeedback =
+      template.supersedes === undefined ? undefined : failed.get(template.supersedes);
+    const chosen = chooseAgent({
+      kind: template.kind,
+      capabilities: input.capabilities,
+      performance: input.planInput.agentPerformance,
+      exclude:
+        failedFeedback?.providerInstanceId === undefined || failedFeedback.model === undefined
+          ? undefined
+          : { providerInstanceId: failedFeedback.providerInstanceId, model: failedFeedback.model },
+    });
+    if (chosen === undefined) return [];
+    const agent = chosen.agent;
+    agentScores.set(`${template.kind}:${agent.providerInstanceId}:${agent.model}`, {
+      providerInstanceId: agent.providerInstanceId,
+      model: agent.model,
+      kind: template.kind,
+      score: chosen.score,
+      reason: agent.reason,
+    });
     return [
       {
         id: template.id,
         title: template.title,
         kind: template.kind,
         role: template.role,
+        attempt: template.attempt ?? 1,
+        ...(template.supersedes === undefined ? {} : { supersedes: template.supersedes }),
         dependsOn: [...template.dependsOn],
         agent,
         isolation:
@@ -569,7 +691,101 @@ export function planCommander(input: {
     label: `${item.assignmentId}: ${item.status}`,
     detail: item.summary,
   }));
+  const artifactNodes = (input.planInput.feedback ?? []).flatMap((item) => [
+    ...(item.changedFiles ?? []).map((file) => ({
+      id: `file:${file}`,
+      kind: "file",
+      label: file,
+    })),
+    ...(item.tests ?? []).map((test, index) => ({
+      id: `test:${item.assignmentId}:${index}`,
+      kind: "test",
+      label: test,
+    })),
+    ...(item.failures ?? []).map((failure, index) => ({
+      id: `failure:${item.assignmentId}:${index}`,
+      kind: "failure",
+      label: failure,
+    })),
+  ]);
+  const priorNodes = input.planInput.priorGraph?.nodes ?? [];
+  const priorEdges = input.planInput.priorGraph?.edges ?? [];
+  const nodeById = new Map<
+    string,
+    OrchestratorMcpCommanderPlanResult["knowledgeGraph"]["nodes"][number]
+  >();
+  for (const node of [
+    ...priorNodes,
+    { id: "goal", kind: "goal", label: input.planInput.goal },
+    ...assignments.map((assignment) => ({
+      id: `assignment:${assignment.id}`,
+      kind: "assignment",
+      label: assignment.title,
+      detail: assignment.kind,
+    })),
+    ...agentNodes.values(),
+    ...knowledgeNodes,
+    ...feedbackNodes,
+    ...artifactNodes,
+  ]) {
+    nodeById.set(node.id, node);
+  }
+  const edgeByKey = new Map<
+    string,
+    OrchestratorMcpCommanderPlanResult["knowledgeGraph"]["edges"][number]
+  >();
+  const addEdge = (edge: OrchestratorMcpCommanderPlanResult["knowledgeGraph"]["edges"][number]) =>
+    edgeByKey.set(`${edge.from}->${edge.to}:${edge.kind}`, edge);
+  for (const edge of priorEdges) addEdge(edge);
   const assignmentIds = new Set(assignments.map((assignment) => assignment.id));
+  for (const assignment of assignments) {
+    addEdge({ from: "goal", to: `assignment:${assignment.id}`, kind: "decomposes_to" });
+    addEdge({
+      from: `assignment:${assignment.id}`,
+      to: `agent:${assignment.agent.providerInstanceId}:${assignment.agent.model}`,
+      kind: "assigned_to",
+    });
+    for (const dependency of assignment.dependsOn) {
+      addEdge({
+        from: `assignment:${assignment.id}`,
+        to: `assignment:${dependency}`,
+        kind: "depends_on",
+      });
+    }
+    if (assignment.supersedes !== undefined) {
+      addEdge({
+        from: `assignment:${assignment.id}`,
+        to: `assignment:${assignment.supersedes}`,
+        kind: "supersedes",
+      });
+    }
+  }
+  for (const node of knowledgeNodes) addEdge({ from: node.id, to: "goal", kind: "informs" });
+  (input.planInput.feedback ?? []).forEach((item, index) => {
+    if (!assignmentIds.has(item.assignmentId)) return;
+    addEdge({
+      from: `feedback:${item.assignmentId}:${index}`,
+      to: `assignment:${item.assignmentId}`,
+      kind: "reports_on",
+    });
+    for (const file of item.changedFiles ?? []) {
+      addEdge({ from: `assignment:${item.assignmentId}`, to: `file:${file}`, kind: "changed" });
+    }
+    (item.tests ?? []).forEach((_, testIndex) =>
+      addEdge({
+        from: `assignment:${item.assignmentId}`,
+        to: `test:${item.assignmentId}:${testIndex}`,
+        kind: "verified_by",
+      }),
+    );
+    (item.failures ?? []).forEach((_, failureIndex) =>
+      addEdge({
+        from: `failure:${item.assignmentId}:${failureIndex}`,
+        to: `assignment:${item.assignmentId}`,
+        kind: "blocks",
+      }),
+    );
+  });
   return {
     goal: input.planInput.goal,
     summary:
@@ -577,59 +793,19 @@ export function planCommander(input: {
         ? "No provider model is available for commander dispatch."
         : `${assignments.length} assignments in ${waves.length} waves. Dispatch ready assignments, collect feedback, then replan with the updated knowledge graph.`,
     assignments,
+    agentScores: [...agentScores.values()],
     waves,
     knowledgeGraph: {
-      nodes: [
-        { id: "goal", kind: "goal", label: input.planInput.goal },
-        ...assignments.map((assignment) => ({
-          id: `assignment:${assignment.id}`,
-          kind: "assignment",
-          label: assignment.title,
-          detail: assignment.kind,
-        })),
-        ...agentNodes.values(),
-        ...knowledgeNodes,
-        ...feedbackNodes,
-      ],
-      edges: [
-        ...assignments.map((assignment) => ({
-          from: "goal",
-          to: `assignment:${assignment.id}`,
-          kind: "decomposes_to",
-        })),
-        ...assignments.map((assignment) => ({
-          from: `assignment:${assignment.id}`,
-          to: `agent:${assignment.agent.providerInstanceId}:${assignment.agent.model}`,
-          kind: "assigned_to",
-        })),
-        ...assignments.flatMap((assignment) =>
-          assignment.dependsOn.map((dependency) => ({
-            from: `assignment:${assignment.id}`,
-            to: `assignment:${dependency}`,
-            kind: "depends_on",
-          })),
-        ),
-        ...knowledgeNodes.map((node) => ({ from: node.id, to: "goal", kind: "informs" })),
-        ...(input.planInput.feedback ?? []).flatMap((item, index) =>
-          assignmentIds.has(item.assignmentId)
-            ? [
-                {
-                  from: `feedback:${item.assignmentId}:${index}`,
-                  to: `assignment:${item.assignmentId}`,
-                  kind: "reports_on",
-                },
-              ]
-            : [],
-        ),
-      ],
+      nodes: [...nodeById.values()],
+      edges: [...edgeByKey.values()],
     },
     nextActions:
       assignments.length === 0
         ? ["Connect or enable a provider model that can run child tasks, then plan again."]
         : [
             "Dispatch the ready wave with commander_dispatch or delegate_task.",
-            "Collect each result with task_status and feed status, changed files, tests, and failures back into commander_plan.",
-            "Replan before dispatching dependent work when feedback changes the root cause, scope, or risk.",
+            "Collect each result with task_status and feed status, changed files, tests, failures, agent performance, and the returned knowledgeGraph back into commander_plan as priorGraph.",
+            "Failed assignments produce retry assignments; dispatch the retry before dependent work.",
           ],
   };
 }
