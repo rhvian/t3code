@@ -733,6 +733,14 @@ export const OrchestratorMcpCommanderTaskKind = Schema.Literals([
 ]);
 export type OrchestratorMcpCommanderTaskKind = typeof OrchestratorMcpCommanderTaskKind.Type;
 
+export const OrchestratorMcpCommanderExternalAction = Schema.Struct({
+  kind: Schema.String,
+  idempotencyKey: Schema.String,
+  receipt: Schema.optional(Schema.String),
+});
+export type OrchestratorMcpCommanderExternalAction =
+  typeof OrchestratorMcpCommanderExternalAction.Type;
+
 export const OrchestratorMcpCommanderFeedback = Schema.Struct({
   assignmentId: Schema.String,
   status: Schema.String,
@@ -743,6 +751,7 @@ export const OrchestratorMcpCommanderFeedback = Schema.Struct({
   tests: Schema.optional(Schema.Array(Schema.String)),
   evidence: Schema.optional(Schema.Array(Schema.String)),
   failures: Schema.optional(Schema.Array(Schema.String)),
+  externalActions: Schema.optional(Schema.Array(OrchestratorMcpCommanderExternalAction)),
 });
 export type OrchestratorMcpCommanderFeedback = typeof OrchestratorMcpCommanderFeedback.Type;
 
@@ -901,6 +910,8 @@ export const OrchestratorMcpCommanderAssignmentState = Schema.Struct({
   summary: Schema.optional(Schema.String),
   stallReason: Schema.optional(Schema.String),
   sameErrorCount: Schema.optional(NonNegativeInt),
+  idempotencyKey: Schema.optional(Schema.String),
+  externalActions: Schema.optional(Schema.Array(OrchestratorMcpCommanderExternalAction)),
 });
 export type OrchestratorMcpCommanderAssignmentState =
   typeof OrchestratorMcpCommanderAssignmentState.Type;

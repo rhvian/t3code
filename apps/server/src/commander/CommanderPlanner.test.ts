@@ -250,6 +250,28 @@ it("stalls repeated identical errors and does not count waiting for input as sta
   assert.equal(waitingPlan.budget.executionsUsed, 0);
 });
 
+it("does not retry an assignment after an external action receipt", () => {
+  const plan = CommanderPlanner.planCommander({
+    planInput: {
+      goal: "Fix the failing parser test",
+      feedback: [
+        {
+          assignmentId: "recon",
+          status: "interrupted",
+          summary: "Interrupted after push.",
+          externalActions: [{ kind: "git_push", idempotencyKey: "push-1", receipt: "commit-abc" }],
+        },
+      ],
+    },
+    capabilities,
+  });
+  assert.include(plan.stalled[0]?.reason ?? "", "already has receipt");
+  assert.notInclude(
+    plan.assignments.map((assignment) => assignment.id),
+    "recon-retry-1",
+  );
+});
+
 it("turns feedback into completed assignments and knowledge graph edges", () => {
   const feedback = [
     {

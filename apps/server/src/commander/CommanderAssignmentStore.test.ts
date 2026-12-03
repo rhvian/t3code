@@ -53,8 +53,28 @@ layer("CommanderAssignmentStore", (it) => {
         taskId: "task-1",
         childThreadId: "thread-child-1",
         status: "running",
+        idempotencyKey: "dispatch-1",
         now,
       });
+      const byKey = yield* store.findByIdempotencyKey({
+        runId: "run-1",
+        idempotencyKey: "dispatch-1",
+      });
+      assert.equal(byKey?.taskId, "task-1");
+      const firstReceipt = yield* store.recordExternalAction({
+        runId: "run-1",
+        assignmentId: "recon",
+        action: { kind: "git_push", idempotencyKey: "push-1", receipt: "commit-abc" },
+        now,
+      });
+      const duplicateReceipt = yield* store.recordExternalAction({
+        runId: "run-1",
+        assignmentId: "recon",
+        action: { kind: "git_push", idempotencyKey: "push-1", receipt: "commit-other" },
+        now,
+      });
+      assert.equal(firstReceipt.receipt, "commit-abc");
+      assert.equal(duplicateReceipt.receipt, "commit-abc");
 
       const dispatched = yield* store.listAssignments("run-1");
       assert.equal(dispatched[0]?.status, "dispatched");

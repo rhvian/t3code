@@ -554,6 +554,21 @@ export function stalledAssignments(
   for (const [assignmentId, items] of byAssignment) {
     const latest = items[items.length - 1];
     if (latest === undefined || waitingStatuses.has(latest.status.toLowerCase())) continue;
+    const externalReceipt = items
+      .flatMap((item) => item.externalActions ?? [])
+      .find((action) => action.receipt !== undefined);
+    if (
+      externalReceipt !== undefined &&
+      ["failed", "failure", "error", "errored", "interrupted"].includes(latest.status.toLowerCase())
+    ) {
+      stalled.push({
+        assignmentId,
+        reason: `External action ${externalReceipt.kind} already has receipt ${externalReceipt.receipt}; not rerunning it.`,
+        sameErrorCount: 0,
+        waitingForInput: false,
+      });
+      continue;
+    }
     const signature = errorSignature(latest);
     const sameErrorCount = items.filter(
       (item) => failedStatuses.has(item.status.toLowerCase()) && errorSignature(item) === signature,

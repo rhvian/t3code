@@ -1,6 +1,7 @@
 import type {
   OrchestratorMcpCommanderAgent,
   OrchestratorMcpCommanderAssignment,
+  OrchestratorMcpCommanderExternalAction,
   OrchestratorMcpCommanderFeedback,
   OrchestratorMcpCommanderTaskKind,
   OrchestratorMcpTaskRole,
@@ -45,6 +46,8 @@ export interface CommanderAssignmentRecord {
   readonly failures: ReadonlyArray<string>;
   readonly stallReason?: string;
   readonly sameErrorCount: number;
+  readonly idempotencyKey?: string;
+  readonly externalActions: ReadonlyArray<OrchestratorMcpCommanderExternalAction>;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
@@ -74,6 +77,8 @@ const AssignmentDbRow = Schema.Struct({
   failures: Schema.fromJsonString(Schema.Array(Schema.String)),
   stallReason: Schema.NullOr(Schema.String),
   sameErrorCount: Schema.Number,
+  idempotencyKey: Schema.NullOr(Schema.String),
+  externalActions: Schema.fromJsonString(Schema.Array(Schema.Unknown)),
   createdAt: Schema.String,
   updatedAt: Schema.String,
 });
@@ -103,6 +108,8 @@ const toRecord = (row: typeof AssignmentDbRow.Type): CommanderAssignmentRecord =
   failures: row.failures,
   ...(row.stallReason === null ? {} : { stallReason: row.stallReason }),
   sameErrorCount: row.sameErrorCount,
+  ...(row.idempotencyKey === null ? {} : { idempotencyKey: row.idempotencyKey }),
+  externalActions: row.externalActions as ReadonlyArray<OrchestratorMcpCommanderExternalAction>,
   createdAt: row.createdAt,
   updatedAt: row.updatedAt,
 });
@@ -142,6 +149,7 @@ export function feedbackFromRecords(
             tests: [...record.tests],
             evidence: [...record.evidence],
             failures: [...record.failures],
+            externalActions: [...record.externalActions],
           },
         ],
   );
@@ -178,8 +186,19 @@ export class CommanderAssignmentStore extends Context.Service<
       readonly taskId: string;
       readonly childThreadId: string | null;
       readonly status: string;
+      readonly idempotencyKey?: string;
       readonly now: string;
     }) => Effect.Effect<void, CommanderAssignmentStoreError>;
+    readonly findByIdempotencyKey: (input: {
+      readonly runId: string;
+      readonly idempotencyKey: string;
+    }) => Effect.Effect<CommanderAssignmentRecord | undefined, CommanderAssignmentStoreError>;
+    readonly recordExternalAction: (input: {
+      readonly runId: string;
+      readonly assignmentId: string;
+      readonly action: OrchestratorMcpCommanderExternalAction;
+      readonly now: string;
+    }) => Effect.Effect<OrchestratorMcpCommanderExternalAction, CommanderAssignmentStoreError>;
     readonly recordDispatchFailure: (input: {
       readonly runId: string;
       readonly assignmentId: string;
@@ -230,6 +249,8 @@ const make = Effect.gen(function* () {
         failures AS "failures",
         stall_reason AS "stallReason",
         same_error_count AS "sameErrorCount",
+        idempotency_key AS "idempotencyKey",
+        external_actions AS "externalActions",
         created_at AS "createdAt",
         updated_at AS "updatedAt"
       FROM commander_assignments
@@ -342,6 +363,7 @@ const make = Effect.gen(function* () {
                     tests = ${encodeStringArray(item.tests ?? [])},
                     evidence = ${encodeStringArray(item.evidence ?? [])},
                     failures = ${encodeStringArray(item.failures ?? [])},
+                    external_actions = ${encodeUnknown(item.externalActions ?? [])},
                     stall_reason = CASE WHEN ${clearStall ? 1 : 0} = 1 THEN NULL ELSE stall_reason END,
                     same_error_count = CASE WHEN ${clearStall ? 1 : 0} = 1 THEN 0 ELSE same_error_count END,
                     updated_at = ${input.now}
@@ -371,6 +393,7 @@ const make = Effect.gen(function* () {
                 status = 'dispatched',
                 task_id = ${input.taskId},
                 child_thread_id = ${input.childThreadId},
+                idempotency_key = ${input.idempotencyKey ?? null},
                 summary = ${input.status},
                 updated_at = ${input.now}
               WHERE run_id = ${input.runId} AND assignment_id = ${input.assignmentId}
@@ -386,6 +409,46 @@ const make = Effect.gen(function* () {
         )
         .pipe(Effect.mapError(mapError("recordDispatch")), Effect.asVoid);
     }),
+
+    findByIdempotencyKey: Effect.fn("CommanderAssignmentStore.findByIdempotencyKey")(
+      function (input) {
+        return listRows({ runId: input.runId }).pipe(
+          Effect.map((rows) =>
+            rows.map(toRecord).find((record) => record.idempotencyKey === input.idempotencyKey),
+          ),
+          Effect.mapError(mapError("findByIdempotencyKey")),
+        );
+      },
+    ),
+
+    recordExternalAction: Effect.fn("CommanderAssignmentStore.recordExternalAction")(
+      function (input) {
+        return Effect.gen(function* () {
+          const rows = yield* listRows({ runId: input.runId });
+          const record = rows
+            .map(toRecord)
+            .find((item) => item.assignmentId === input.assignmentId);
+          const existing = record?.externalActions.find(
+            (action) => action.idempotencyKey === input.action.idempotencyKey,
+          );
+          if (existing !== undefined) return existing;
+          const next = [...(record?.externalActions ?? []), input.action];
+          yield* sql`
+            UPDATE commander_assignments
+            SET external_actions = ${encodeUnknown(next)}, updated_at = ${input.now}
+            WHERE run_id = ${input.runId} AND assignment_id = ${input.assignmentId}
+          `;
+          yield* event({
+            runId: input.runId,
+            assignmentId: input.assignmentId,
+            eventType: "external_action",
+            detail: `${input.action.kind}:${input.action.idempotencyKey}:${input.action.receipt ?? ""}`,
+            now: input.now,
+          });
+          return input.action;
+        }).pipe(Effect.mapError(mapError("recordExternalAction")));
+      },
+    ),
 
     recordDispatchFailure: Effect.fn("CommanderAssignmentStore.recordDispatchFailure")(
       function (input) {

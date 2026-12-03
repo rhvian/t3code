@@ -49,7 +49,19 @@ const mergeFeedback = (
 ) => {
   const byAssignment = new Map<string, OrchestratorMcpCommanderFeedback>();
   for (const item of stored) byAssignment.set(item.assignmentId, item);
-  for (const item of incoming ?? []) byAssignment.set(item.assignmentId, item);
+  for (const item of incoming ?? []) {
+    const prior = byAssignment.get(item.assignmentId);
+    const externalByKey = new Map(
+      [...(prior?.externalActions ?? []), ...(item.externalActions ?? [])].map((action) => [
+        action.idempotencyKey,
+        action,
+      ]),
+    );
+    byAssignment.set(item.assignmentId, {
+      ...item,
+      externalActions: [...externalByKey.values()],
+    });
+  }
   return [...byAssignment.values()];
 };
 
@@ -100,6 +112,8 @@ const toAssignmentState = (
   ...(record.summary === undefined ? {} : { summary: record.summary }),
   ...(record.stallReason === undefined ? {} : { stallReason: record.stallReason }),
   sameErrorCount: record.sameErrorCount,
+  ...(record.idempotencyKey === undefined ? {} : { idempotencyKey: record.idempotencyKey }),
+  externalActions: [...record.externalActions],
 });
 
 const storeFailure = (error: CommanderAssignmentStore.CommanderAssignmentStoreError) =>
@@ -187,7 +201,11 @@ const handlers = {
         [];
       const failures: Array<{ readonly assignmentId: string; readonly message: string }> = [];
       for (const assignment of ready) {
-        const existing = storedById.get(assignment.id);
+        const idempotencyKey = commanderRequestId(runId, assignment.id, assignment.prompt);
+        const byKey = yield* store
+          .findByIdempotencyKey({ runId, idempotencyKey })
+          .pipe(Effect.mapError(storeFailure));
+        const existing = byKey ?? storedById.get(assignment.id);
         if (existing?.taskId !== undefined && existing.status === "dispatched") {
           dispatchedResults.push({
             assignmentId: assignment.id,
@@ -219,7 +237,7 @@ const handlers = {
             role: assignment.role,
             isolation: assignment.isolation,
             mode: "async",
-            clientRequestId: commanderRequestId(runId, assignment.id, assignment.prompt),
+            clientRequestId: idempotencyKey,
           })
           .pipe(Effect.result);
         if (Result.isSuccess(result)) {
@@ -236,6 +254,7 @@ const handlers = {
               taskId: result.success.taskId,
               childThreadId: result.success.childThreadId,
               status: result.success.status,
+              idempotencyKey,
               now,
             })
             .pipe(Effect.mapError(storeFailure));
