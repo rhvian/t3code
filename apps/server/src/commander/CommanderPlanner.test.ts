@@ -370,6 +370,18 @@ it("does not assign unavailable agents and explains why in the roster", () => {
   assert.equal(codex?.unavailableReason, "Codex is not logged in.");
 });
 
+it("keeps the commander control surface bounded", () => {
+  const plan = CommanderPlanner.planCommander({
+    planInput: { goal: "Fix the failing parser test", dryRun: true },
+    capabilities,
+  });
+  assert.equal(plan.controlSurface.canApprove, false);
+  assert.equal(plan.controlSurface.canDelete, false);
+  assert.equal(plan.controlSurface.canChangeCredentials, false);
+  assert.equal(plan.controlSurface.canChangeSecuritySettings, false);
+  assert.equal(plan.controlSurface.dryRunSupported, true);
+});
+
 it("turns feedback into completed assignments and knowledge graph edges", () => {
   const feedback = [
     {

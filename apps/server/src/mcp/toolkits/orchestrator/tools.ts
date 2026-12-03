@@ -110,7 +110,7 @@ const DelegateTaskTool = Tool.make("delegate_task", {
 
 const CommanderPlanTool = Tool.make("commander_plan", {
   description:
-    "Plan local coding work as a commander: task graph, agent match, assignment prompts, waves, and knowledge graph. Does not start agents. Pass feedback to replan.",
+    "Plan local coding work as a commander: task graph, agent match, assignment prompts, waves, and knowledge graph. Does not start agents, approve actions, delete data, or change credentials/settings. Pass feedback to replan.",
   parameters: OrchestratorMcpCommanderPlanInput,
   success: OrchestratorMcpCommanderPlanResult,
   failure: OrchestratorMcpFailure,
@@ -125,7 +125,7 @@ const CommanderPlanTool = Tool.make("commander_plan", {
 
 const CommanderDispatchTool = Tool.make("commander_dispatch", {
   description:
-    "Plan and dispatch the ready wave of local coding assignments through delegate_task. Returns dispatched task ids, deferred assignments, and the knowledge graph. Collect results, then call again with feedback.",
+    "Plan and dispatch the ready wave of local coding assignments through delegate_task. With dryRun:true, returns the would-dispatch wave without starting agents. Cannot approve actions, delete data, or change credentials/settings. Returns dispatched task ids, deferred assignments, and the knowledge graph. Collect results, then call again with feedback.",
   parameters: OrchestratorMcpCommanderPlanInput,
   success: OrchestratorMcpCommanderDispatchResult,
   failure: OrchestratorMcpFailure,

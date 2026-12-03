@@ -158,6 +158,28 @@ const handlers = {
       const capabilities = yield* service.capabilities(scope, {});
       const runId = commanderRunId(threadScope, input);
       const now = DateTime.formatIso(yield* DateTime.now);
+      if (input.dryRun === true) {
+        const plan = CommanderPlanner.planCommander({
+          planInput: { ...input, runId },
+          capabilities,
+        });
+        const completed = CommanderPlanner.acceptedAssignmentIds(plan, input.feedback);
+        const ready = CommanderPlanner.readyAssignments(plan, completed, input.maxParallel);
+        return {
+          runId,
+          dryRun: true,
+          plan,
+          assignments: plan.assignments.map((assignment) => ({
+            assignmentId: assignment.id,
+            status: completed.has(assignment.id) ? "completed" : "planned",
+            attempt: assignment.attempt,
+            ...(assignment.supersedes === undefined ? {} : { supersedes: assignment.supersedes }),
+          })),
+          dispatched: [],
+          deferred: ready.map((assignment) => assignment.id),
+          failures: [],
+        };
+      }
       yield* store
         .ensureRun({
           runId,
@@ -278,6 +300,7 @@ const handlers = {
       const assignments = yield* store.listAssignments(runId).pipe(Effect.mapError(storeFailure));
       return {
         runId,
+        dryRun: false,
         plan,
         assignments: assignments.map(toAssignmentState),
         dispatched: dispatchedResults,

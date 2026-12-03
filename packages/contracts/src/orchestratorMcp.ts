@@ -893,6 +893,7 @@ export const OrchestratorMcpCommanderPlanInput = Schema.Struct({
   tieBreaker: Schema.optional(OrchestratorMcpCommanderTieBreaker),
   contextPack: Schema.optional(OrchestratorMcpCommanderContextPack),
   agentProfiles: Schema.optional(Schema.Array(OrchestratorMcpCommanderAgentProfile)),
+  dryRun: Schema.optional(Schema.Boolean),
 });
 export type OrchestratorMcpCommanderPlanInput = typeof OrchestratorMcpCommanderPlanInput.Type;
 
@@ -964,6 +965,15 @@ export const OrchestratorMcpCommanderPlanResult = Schema.Struct({
   decisionRouting: Schema.Array(OrchestratorMcpCommanderDecisionChoice),
   contextPack: OrchestratorMcpCommanderContextPack,
   agentRoster: Schema.Array(OrchestratorMcpCommanderAgentRosterEntry),
+  controlSurface: Schema.Struct({
+    canPlan: Schema.Boolean,
+    canDispatch: Schema.Boolean,
+    canApprove: Schema.Boolean,
+    canDelete: Schema.Boolean,
+    canChangeCredentials: Schema.Boolean,
+    canChangeSecuritySettings: Schema.Boolean,
+    dryRunSupported: Schema.Boolean,
+  }),
 });
 export type OrchestratorMcpCommanderPlanResult = typeof OrchestratorMcpCommanderPlanResult.Type;
 
@@ -985,6 +995,7 @@ export type OrchestratorMcpCommanderAssignmentState =
 
 export const OrchestratorMcpCommanderDispatchResult = Schema.Struct({
   runId: Schema.String,
+  dryRun: Schema.Boolean,
   plan: OrchestratorMcpCommanderPlanResult,
   assignments: Schema.Array(OrchestratorMcpCommanderAssignmentState),
   dispatched: Schema.Array(

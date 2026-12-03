@@ -1205,5 +1205,14 @@ export function planCommander(input: {
     decisionRouting,
     contextPack: planInput.contextPack ?? {},
     agentRoster: agentRoster(input.capabilities, planInput),
+    controlSurface: {
+      canPlan: true,
+      canDispatch: true,
+      canApprove: false,
+      canDelete: false,
+      canChangeCredentials: false,
+      canChangeSecuritySettings: false,
+      dryRunSupported: true,
+    },
   };
 }
