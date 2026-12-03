@@ -115,6 +115,7 @@ const toAssignmentState = (
   sameErrorCount: record.sameErrorCount,
   ...(record.idempotencyKey === undefined ? {} : { idempotencyKey: record.idempotencyKey }),
   externalActions: [...record.externalActions],
+  ...(record.approval === undefined ? {} : { approval: record.approval }),
 });
 
 const storeFailure = (error: CommanderAssignmentStore.CommanderAssignmentStoreError) =>
@@ -206,7 +207,7 @@ const handlers = {
       };
       const plan = CommanderPlanner.planCommander({ planInput, capabilities });
       yield* store
-        .upsertAssignments({ runId, assignments: plan.assignments, now })
+        .upsertAssignments({ runId, assignments: plan.assignments, approval: plan.approval, now })
         .pipe(Effect.mapError(storeFailure));
       yield* store.recordFeedback({ runId, feedback, now }).pipe(Effect.mapError(storeFailure));
       yield* store
@@ -260,6 +261,7 @@ const handlers = {
             role: assignment.role,
             isolation: assignment.isolation,
             mode: "async",
+            runtimeMode: plan.approval.effectiveLevel,
             clientRequestId: idempotencyKey,
           })
           .pipe(Effect.result);

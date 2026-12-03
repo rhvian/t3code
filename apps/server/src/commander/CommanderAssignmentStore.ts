@@ -1,5 +1,6 @@
 import type {
   OrchestratorMcpCommanderAgent,
+  OrchestratorMcpCommanderApprovalState,
   OrchestratorMcpCommanderAssignment,
   OrchestratorMcpCommanderExternalAction,
   OrchestratorMcpCommanderFeedback,
@@ -50,6 +51,7 @@ export interface CommanderAssignmentRecord {
   readonly sameErrorCount: number;
   readonly idempotencyKey?: string;
   readonly externalActions: ReadonlyArray<OrchestratorMcpCommanderExternalAction>;
+  readonly approval?: OrchestratorMcpCommanderApprovalState;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
@@ -81,6 +83,7 @@ const AssignmentDbRow = Schema.Struct({
   sameErrorCount: Schema.Number,
   idempotencyKey: Schema.NullOr(Schema.String),
   externalActions: Schema.fromJsonString(Schema.Array(Schema.Unknown)),
+  approval: Schema.NullOr(Schema.fromJsonString(Schema.Unknown)),
   createdAt: Schema.String,
   updatedAt: Schema.String,
 });
@@ -112,6 +115,9 @@ const toRecord = (row: typeof AssignmentDbRow.Type): CommanderAssignmentRecord =
   sameErrorCount: row.sameErrorCount,
   ...(row.idempotencyKey === null ? {} : { idempotencyKey: row.idempotencyKey }),
   externalActions: row.externalActions as ReadonlyArray<OrchestratorMcpCommanderExternalAction>,
+  ...(row.approval === null
+    ? {}
+    : { approval: row.approval as OrchestratorMcpCommanderApprovalState }),
   createdAt: row.createdAt,
   updatedAt: row.updatedAt,
 });
@@ -175,6 +181,7 @@ export class CommanderAssignmentStore extends Context.Service<
     readonly upsertAssignments: (input: {
       readonly runId: string;
       readonly assignments: ReadonlyArray<OrchestratorMcpCommanderAssignment>;
+      readonly approval?: OrchestratorMcpCommanderApprovalState;
       readonly now: string;
     }) => Effect.Effect<void, CommanderAssignmentStoreError>;
     readonly recordFeedback: (input: {
@@ -253,6 +260,7 @@ const make = Effect.gen(function* () {
         same_error_count AS "sameErrorCount",
         idempotency_key AS "idempotencyKey",
         external_actions AS "externalActions",
+        approval AS "approval",
         created_at AS "createdAt",
         updated_at AS "updatedAt"
       FROM commander_assignments
@@ -309,7 +317,7 @@ const make = Effect.gen(function* () {
               INSERT INTO commander_assignments (
                 run_id, assignment_id, title, kind, role, attempt, supersedes, depends_on,
                 agent, isolation, prompt, acceptance, verification, report_format, status,
-                changed_files, tests, evidence, failures, created_at, updated_at
+                changed_files, tests, evidence, failures, approval, created_at, updated_at
               )
               VALUES (
                 ${input.runId}, ${assignment.id}, ${redactCommanderText(assignment.title)}, ${assignment.kind},
@@ -317,7 +325,7 @@ const make = Effect.gen(function* () {
                 ${encodeStringArray(assignment.dependsOn)}, ${encodeUnknown(assignment.agent)},
                 ${assignment.isolation}, ${redactCommanderText(assignment.prompt)}, ${encodeStringArray(redactCommanderStrings(assignment.acceptance))},
                 ${encodeStringArray(redactCommanderStrings(assignment.verification))}, ${encodeStringArray(redactCommanderStrings(assignment.reportFormat))},
-                'planned', '[]', '[]', '[]', '[]', ${input.now}, ${input.now}
+                'planned', '[]', '[]', '[]', '[]', ${input.approval === undefined ? null : encodeUnknown(input.approval)}, ${input.now}, ${input.now}
               )
               ON CONFLICT (run_id, assignment_id) DO UPDATE SET
                 title = excluded.title,
@@ -332,6 +340,7 @@ const make = Effect.gen(function* () {
                 acceptance = excluded.acceptance,
                 verification = excluded.verification,
                 report_format = excluded.report_format,
+                approval = excluded.approval,
                 status = CASE
                   WHEN commander_assignments.status IN ('dispatched', 'completed', 'failed', 'blocked', 'stalled')
                   THEN commander_assignments.status

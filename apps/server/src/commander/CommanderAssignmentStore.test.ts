@@ -46,7 +46,20 @@ layer("CommanderAssignmentStore", (it) => {
         goal: "Fix the failing parser test",
         now,
       });
-      yield* store.upsertAssignments({ runId: "run-1", assignments: [assignment], now });
+      yield* store.upsertAssignments({
+        runId: "run-1",
+        assignments: [assignment],
+        approval: {
+          requestedLevel: "full-access",
+          effectiveLevel: "approval-required",
+          levelSource: "parent-thread",
+          engineCap: "auto",
+          downgraded: true,
+          reason:
+            "Requested full-access exceeds the parent or engine cap; using approval-required.",
+        },
+        now,
+      });
       yield* store.recordDispatch({
         runId: "run-1",
         assignmentId: "recon",
@@ -80,6 +93,8 @@ layer("CommanderAssignmentStore", (it) => {
       assert.equal(dispatched[0]?.status, "dispatched");
       assert.equal(dispatched[0]?.taskId, "task-1");
       assert.equal(dispatched[0]?.childThreadId, "thread-child-1");
+      assert.equal(dispatched[0]?.approval?.effectiveLevel, "approval-required");
+      assert.equal(dispatched[0]?.approval?.downgraded, true);
 
       yield* store.recordFeedback({
         runId: "run-1",

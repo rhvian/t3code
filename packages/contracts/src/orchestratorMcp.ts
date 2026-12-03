@@ -864,6 +864,26 @@ export const OrchestratorMcpCommanderAgentRosterEntry = Schema.Struct({
 export type OrchestratorMcpCommanderAgentRosterEntry =
   typeof OrchestratorMcpCommanderAgentRosterEntry.Type;
 
+export const OrchestratorMcpCommanderApprovalInput = Schema.Struct({
+  requestedLevel: Schema.optional(RuntimeMode),
+  parentLevel: Schema.optional(RuntimeMode),
+  engineCap: Schema.optional(RuntimeMode),
+  levelSource: Schema.optional(Schema.String),
+});
+export type OrchestratorMcpCommanderApprovalInput =
+  typeof OrchestratorMcpCommanderApprovalInput.Type;
+
+export const OrchestratorMcpCommanderApprovalState = Schema.Struct({
+  requestedLevel: RuntimeMode,
+  effectiveLevel: RuntimeMode,
+  levelSource: Schema.String,
+  engineCap: RuntimeMode,
+  downgraded: Schema.Boolean,
+  reason: Schema.String,
+});
+export type OrchestratorMcpCommanderApprovalState =
+  typeof OrchestratorMcpCommanderApprovalState.Type;
+
 export const OrchestratorMcpCommanderPlanInput = Schema.Struct({
   runId: Schema.optional(Schema.String),
   goal: OrchestratorMcpPrompt,
@@ -894,6 +914,7 @@ export const OrchestratorMcpCommanderPlanInput = Schema.Struct({
   contextPack: Schema.optional(OrchestratorMcpCommanderContextPack),
   agentProfiles: Schema.optional(Schema.Array(OrchestratorMcpCommanderAgentProfile)),
   dryRun: Schema.optional(Schema.Boolean),
+  approval: Schema.optional(OrchestratorMcpCommanderApprovalInput),
 });
 export type OrchestratorMcpCommanderPlanInput = typeof OrchestratorMcpCommanderPlanInput.Type;
 
@@ -974,6 +995,7 @@ export const OrchestratorMcpCommanderPlanResult = Schema.Struct({
     canChangeSecuritySettings: Schema.Boolean,
     dryRunSupported: Schema.Boolean,
   }),
+  approval: OrchestratorMcpCommanderApprovalState,
 });
 export type OrchestratorMcpCommanderPlanResult = typeof OrchestratorMcpCommanderPlanResult.Type;
 
@@ -989,6 +1011,7 @@ export const OrchestratorMcpCommanderAssignmentState = Schema.Struct({
   sameErrorCount: Schema.optional(NonNegativeInt),
   idempotencyKey: Schema.optional(Schema.String),
   externalActions: Schema.optional(Schema.Array(OrchestratorMcpCommanderExternalAction)),
+  approval: Schema.optional(OrchestratorMcpCommanderApprovalState),
 });
 export type OrchestratorMcpCommanderAssignmentState =
   typeof OrchestratorMcpCommanderAssignmentState.Type;

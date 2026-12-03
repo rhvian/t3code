@@ -915,6 +915,37 @@ export function readyAssignments(
     .slice(0, limit);
 }
 
+const runtimeRank = {
+  "approval-required": 0,
+  "auto-accept-edits": 1,
+  auto: 2,
+  "full-access": 3,
+} as const;
+
+function approvalState(
+  planInput: OrchestratorMcpCommanderPlanInput,
+  capabilities: OrchestratorMcpCapabilitiesResult,
+): OrchestratorMcpCommanderPlanResult["approval"] {
+  const requestedLevel = planInput.approval?.requestedLevel ?? capabilities.runtimeMode;
+  const parentLevel = planInput.approval?.parentLevel ?? capabilities.runtimeMode;
+  const engineCap = planInput.approval?.engineCap ?? "full-access";
+  const levels = [requestedLevel, parentLevel, engineCap];
+  const effectiveLevel = levels.reduce((lowest, level) =>
+    runtimeRank[level] < runtimeRank[lowest] ? level : lowest,
+  );
+  const downgraded = effectiveLevel !== requestedLevel;
+  return {
+    requestedLevel,
+    effectiveLevel,
+    levelSource: planInput.approval?.levelSource ?? "inherited",
+    engineCap,
+    downgraded,
+    reason: downgraded
+      ? `Requested ${requestedLevel} exceeds the parent or engine cap; using ${effectiveLevel}.`
+      : `Requested ${requestedLevel} is within the parent and engine caps.`,
+  };
+}
+
 function sanitizePlanInput(
   planInput: OrchestratorMcpCommanderPlanInput,
 ): OrchestratorMcpCommanderPlanInput {
@@ -1214,5 +1245,6 @@ export function planCommander(input: {
       canChangeSecuritySettings: false,
       dryRunSupported: true,
     },
+    approval: approvalState(planInput, input.capabilities),
   };
 }

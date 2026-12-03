@@ -382,6 +382,24 @@ it("keeps the commander control surface bounded", () => {
   assert.equal(plan.controlSurface.dryRunSupported, true);
 });
 
+it("caps child approval level at the parent and engine limits", () => {
+  const plan = CommanderPlanner.planCommander({
+    planInput: {
+      goal: "Fix the failing parser test",
+      approval: {
+        requestedLevel: "full-access",
+        parentLevel: "approval-required",
+        engineCap: "auto",
+        levelSource: "parent-thread",
+      },
+    },
+    capabilities,
+  });
+  assert.equal(plan.approval.effectiveLevel, "approval-required");
+  assert.equal(plan.approval.downgraded, true);
+  assert.equal(plan.approval.levelSource, "parent-thread");
+});
+
 it("turns feedback into completed assignments and knowledge graph edges", () => {
   const feedback = [
     {
