@@ -313,6 +313,40 @@ it("fails open to rule routing when the tie breaker is broken", () => {
   assert.notInclude(JSON.stringify(plan.decisionRouting), "Fix the failing parser test");
 });
 
+it("keeps context packs isolated between projects", () => {
+  const alpha = CommanderPlanner.planCommander({
+    planInput: {
+      goal: "Fix the failing parser test",
+      contextPack: {
+        repoPath: "/work/alpha",
+        branch: "alpha-main",
+        allowedScope: ["src/alpha/**"],
+        verificationCommands: ["vp test alpha"],
+        defaultReviewer: "alpha-reviewer",
+      },
+    },
+    capabilities,
+  });
+  const beta = CommanderPlanner.planCommander({
+    planInput: {
+      goal: "Fix the failing parser test",
+      contextPack: {
+        repoPath: "/work/beta",
+        branch: "beta-main",
+        allowedScope: ["src/beta/**"],
+        verificationCommands: ["vp test beta"],
+        defaultReviewer: "beta-reviewer",
+      },
+    },
+    capabilities,
+  });
+  assert.include(alpha.assignments[0]?.prompt ?? "", "/work/alpha");
+  assert.include(alpha.assignments[0]?.prompt ?? "", "vp test alpha");
+  assert.notInclude(alpha.assignments[0]?.prompt ?? "", "/work/beta");
+  assert.include(beta.assignments[0]?.prompt ?? "", "/work/beta");
+  assert.notInclude(beta.assignments[0]?.prompt ?? "", "src/alpha");
+});
+
 it("turns feedback into completed assignments and knowledge graph edges", () => {
   const feedback = [
     {

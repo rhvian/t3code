@@ -823,6 +823,18 @@ export const OrchestratorMcpCommanderDecisionChoice = Schema.Struct({
 export type OrchestratorMcpCommanderDecisionChoice =
   typeof OrchestratorMcpCommanderDecisionChoice.Type;
 
+export const OrchestratorMcpCommanderContextPack = Schema.Struct({
+  repoPath: Schema.optional(Schema.String),
+  branch: Schema.optional(Schema.String),
+  worktree: Schema.optional(Schema.Boolean),
+  instructions: Schema.optional(Schema.String),
+  allowedScope: Schema.optional(Schema.Array(Schema.String)),
+  verificationCommands: Schema.optional(Schema.Array(Schema.String)),
+  defaultReviewer: Schema.optional(Schema.String),
+  agentRoster: Schema.optional(Schema.Array(Schema.String)),
+});
+export type OrchestratorMcpCommanderContextPack = typeof OrchestratorMcpCommanderContextPack.Type;
+
 export const OrchestratorMcpCommanderPlanInput = Schema.Struct({
   runId: Schema.optional(Schema.String),
   goal: OrchestratorMcpPrompt,
@@ -850,6 +862,7 @@ export const OrchestratorMcpCommanderPlanInput = Schema.Struct({
   agentPerformance: Schema.optional(Schema.Array(OrchestratorMcpCommanderAgentPerformance)),
   budget: Schema.optional(OrchestratorMcpCommanderBudget),
   tieBreaker: Schema.optional(OrchestratorMcpCommanderTieBreaker),
+  contextPack: Schema.optional(OrchestratorMcpCommanderContextPack),
 });
 export type OrchestratorMcpCommanderPlanInput = typeof OrchestratorMcpCommanderPlanInput.Type;
 
@@ -919,6 +932,7 @@ export const OrchestratorMcpCommanderPlanResult = Schema.Struct({
   budget: OrchestratorMcpCommanderBudgetState,
   stalled: Schema.Array(OrchestratorMcpCommanderStalledAssignment),
   decisionRouting: Schema.Array(OrchestratorMcpCommanderDecisionChoice),
+  contextPack: OrchestratorMcpCommanderContextPack,
 });
 export type OrchestratorMcpCommanderPlanResult = typeof OrchestratorMcpCommanderPlanResult.Type;
 

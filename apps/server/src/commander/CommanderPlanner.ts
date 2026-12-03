@@ -715,6 +715,26 @@ function buildPrompt(input: {
   if (input.planInput.context !== undefined) {
     sections.push(`Context:\n${input.planInput.context}`);
   }
+  const pack = input.planInput.contextPack;
+  if (pack !== undefined) {
+    const lines = [
+      pack.repoPath === undefined ? undefined : `Working folder: ${pack.repoPath}`,
+      pack.branch === undefined ? undefined : `Branch: ${pack.branch}`,
+      pack.worktree === undefined ? undefined : `Worktree: ${pack.worktree ? "yes" : "no"}`,
+      pack.instructions === undefined ? undefined : `Project instructions: ${pack.instructions}`,
+      pack.allowedScope === undefined || pack.allowedScope.length === 0
+        ? undefined
+        : `Allowed scope:\n${bulletList(pack.allowedScope)}`,
+      pack.verificationCommands === undefined || pack.verificationCommands.length === 0
+        ? undefined
+        : `Verification commands:\n${bulletList(pack.verificationCommands)}`,
+      pack.defaultReviewer === undefined ? undefined : `Default reviewer: ${pack.defaultReviewer}`,
+      pack.agentRoster === undefined || pack.agentRoster.length === 0
+        ? undefined
+        : `Agent roster: ${pack.agentRoster.join(", ")}`,
+    ].filter((line): line is string => line !== undefined);
+    if (lines.length > 0) sections.push(`Context pack:\n${lines.join("\n")}`);
+  }
   if (knowledge.length > 0) {
     sections.push(
       `Knowledge graph hints:\n${bulletList(
@@ -857,6 +877,32 @@ function sanitizePlanInput(
       label: redactCommanderText(item.label),
       ...(item.detail === undefined ? {} : { detail: redactCommanderText(item.detail) }),
     })),
+    ...(planInput.contextPack === undefined
+      ? {}
+      : {
+          contextPack: {
+            ...(planInput.contextPack.repoPath === undefined
+              ? {}
+              : { repoPath: redactCommanderText(planInput.contextPack.repoPath) }),
+            ...(planInput.contextPack.branch === undefined
+              ? {}
+              : { branch: redactCommanderText(planInput.contextPack.branch) }),
+            ...(planInput.contextPack.worktree === undefined
+              ? {}
+              : { worktree: planInput.contextPack.worktree }),
+            ...(planInput.contextPack.instructions === undefined
+              ? {}
+              : { instructions: redactCommanderText(planInput.contextPack.instructions) }),
+            allowedScope: [...redactCommanderStrings(planInput.contextPack.allowedScope)],
+            verificationCommands: [
+              ...redactCommanderStrings(planInput.contextPack.verificationCommands),
+            ],
+            ...(planInput.contextPack.defaultReviewer === undefined
+              ? {}
+              : { defaultReviewer: redactCommanderText(planInput.contextPack.defaultReviewer) }),
+            agentRoster: [...redactCommanderStrings(planInput.contextPack.agentRoster)],
+          },
+        }),
     ...(planInput.priorGraph === undefined
       ? {}
       : {
@@ -925,10 +971,16 @@ export function planCommander(input: {
         dependsOn: [...template.dependsOn],
         agent,
         isolation:
-          template.kind === "implementation" && planInput.risk === "high" ? "worktree" : "shared",
+          template.kind === "implementation" &&
+          (planInput.risk === "high" || planInput.contextPack?.worktree === true)
+            ? "worktree"
+            : "shared",
         prompt: buildPrompt({ planInput: planInput, template, agent }),
         acceptance: [...template.acceptance],
-        verification: [...template.verification],
+        verification: [
+          ...template.verification,
+          ...(planInput.contextPack?.verificationCommands ?? []),
+        ],
         reportFormat: [...REPORT_FORMAT],
       } satisfies OrchestratorMcpCommanderAssignment,
     ];
@@ -1078,5 +1130,6 @@ export function planCommander(input: {
     budget: commanderBudgetState(planInput),
     stalled: stalledAssignments(planInput),
     decisionRouting,
+    contextPack: planInput.contextPack ?? {},
   };
 }
