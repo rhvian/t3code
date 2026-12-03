@@ -1004,6 +1004,7 @@ export const make = Effect.gen(function* () {
   });
 });
 
+/** @public */
 export const layer = Layer.effect(AgentAwarenessRelay, make);
 
 // Self-use build: production wiring uses this layer so agent activity is

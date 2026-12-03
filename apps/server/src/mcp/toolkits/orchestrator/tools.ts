@@ -7,6 +7,9 @@ import {
   OrchestratorMcpEnvironmentLinksResult,
   OrchestratorMcpEnvironmentUnlinkInput,
   OrchestratorMcpEnvironmentUnlinkResult,
+  OrchestratorMcpCommanderDispatchResult,
+  OrchestratorMcpCommanderPlanInput,
+  OrchestratorMcpCommanderPlanResult,
   OrchestratorMcpCreateThreadsInput,
   OrchestratorMcpCreateThreadsResult,
   OrchestratorMcpDelegateTaskInput,
@@ -96,6 +99,35 @@ const DelegateTaskTool = Tool.make("delegate_task", {
   dependencies,
 })
   .annotate(Tool.Title, "Delegate a child task")
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+const CommanderPlanTool = Tool.make("commander_plan", {
+  description:
+    "Plan local coding work as a commander: task graph, agent match, assignment prompts, waves, and knowledge graph. Does not start agents. Pass feedback to replan.",
+  parameters: OrchestratorMcpCommanderPlanInput,
+  success: OrchestratorMcpCommanderPlanResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Plan commander assignments")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+const CommanderDispatchTool = Tool.make("commander_dispatch", {
+  description:
+    "Plan and dispatch the ready wave of local coding assignments through delegate_task. Returns dispatched task ids, deferred assignments, and the knowledge graph. Collect results, then call again with feedback.",
+  parameters: OrchestratorMcpCommanderPlanInput,
+  success: OrchestratorMcpCommanderDispatchResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Dispatch commander assignments")
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
@@ -365,6 +397,8 @@ const EnvironmentUnlinkTool = Tool.make("t3_environment_unlink", {
 export const OrchestratorToolkit = Toolkit.make(
   OrchestratorCapabilitiesTool,
   DelegateTaskTool,
+  CommanderPlanTool,
+  CommanderDispatchTool,
   TaskStatusTool,
   TaskCancelTool,
   WorkflowStopTool,

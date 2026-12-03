@@ -721,6 +721,122 @@ export const OrchestratorMcpCapabilitiesResult = Schema.Struct({
 });
 export type OrchestratorMcpCapabilitiesResult = typeof OrchestratorMcpCapabilitiesResult.Type;
 
+export const OrchestratorMcpCommanderTaskKind = Schema.Literals([
+  "research",
+  "design",
+  "implementation",
+  "test",
+  "review",
+  "integration",
+  "documentation",
+  "general",
+]);
+export type OrchestratorMcpCommanderTaskKind = typeof OrchestratorMcpCommanderTaskKind.Type;
+
+export const OrchestratorMcpCommanderFeedback = Schema.Struct({
+  assignmentId: Schema.String,
+  status: Schema.String,
+  summary: Schema.String,
+  changedFiles: Schema.optional(Schema.Array(Schema.String)),
+  tests: Schema.optional(Schema.Array(Schema.String)),
+  failures: Schema.optional(Schema.Array(Schema.String)),
+});
+export type OrchestratorMcpCommanderFeedback = typeof OrchestratorMcpCommanderFeedback.Type;
+
+export const OrchestratorMcpCommanderKnowledge = Schema.Struct({
+  id: Schema.String,
+  kind: Schema.String,
+  label: Schema.String,
+  detail: Schema.optional(Schema.String),
+});
+export type OrchestratorMcpCommanderKnowledge = typeof OrchestratorMcpCommanderKnowledge.Type;
+
+export const OrchestratorMcpCommanderPlanInput = Schema.Struct({
+  goal: OrchestratorMcpPrompt,
+  context: Schema.optional(OrchestratorMcpPrompt),
+  constraints: Schema.optional(OrchestratorMcpPrompt),
+  maxParallel: Schema.optional(PositiveInt),
+  risk: Schema.optional(Schema.Literals(["low", "medium", "high"])),
+  feedback: Schema.optional(Schema.Array(OrchestratorMcpCommanderFeedback)),
+  knowledge: Schema.optional(Schema.Array(OrchestratorMcpCommanderKnowledge)),
+});
+export type OrchestratorMcpCommanderPlanInput = typeof OrchestratorMcpCommanderPlanInput.Type;
+
+export const OrchestratorMcpCommanderAgent = Schema.Struct({
+  providerInstanceId: ProviderInstanceId,
+  driverKind: ProviderDriverKind,
+  displayName: Schema.NullOr(Schema.String),
+  model: Schema.String,
+  reason: Schema.String,
+});
+export type OrchestratorMcpCommanderAgent = typeof OrchestratorMcpCommanderAgent.Type;
+
+export const OrchestratorMcpCommanderAssignment = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  kind: OrchestratorMcpCommanderTaskKind,
+  role: OrchestratorMcpTaskRole,
+  dependsOn: Schema.Array(Schema.String),
+  agent: OrchestratorMcpCommanderAgent,
+  isolation: Schema.Literals(["shared", "worktree"]),
+  prompt: Schema.String,
+  acceptance: Schema.Array(Schema.String),
+  verification: Schema.Array(Schema.String),
+  reportFormat: Schema.Array(Schema.String),
+});
+export type OrchestratorMcpCommanderAssignment = typeof OrchestratorMcpCommanderAssignment.Type;
+
+export const OrchestratorMcpCommanderKnowledgeNode = Schema.Struct({
+  id: Schema.String,
+  kind: Schema.String,
+  label: Schema.String,
+  detail: Schema.optional(Schema.String),
+});
+export type OrchestratorMcpCommanderKnowledgeNode =
+  typeof OrchestratorMcpCommanderKnowledgeNode.Type;
+
+export const OrchestratorMcpCommanderKnowledgeEdge = Schema.Struct({
+  from: Schema.String,
+  to: Schema.String,
+  kind: Schema.String,
+});
+export type OrchestratorMcpCommanderKnowledgeEdge =
+  typeof OrchestratorMcpCommanderKnowledgeEdge.Type;
+
+export const OrchestratorMcpCommanderPlanResult = Schema.Struct({
+  goal: Schema.String,
+  summary: Schema.String,
+  assignments: Schema.Array(OrchestratorMcpCommanderAssignment),
+  waves: Schema.Array(Schema.Array(Schema.String)),
+  knowledgeGraph: Schema.Struct({
+    nodes: Schema.Array(OrchestratorMcpCommanderKnowledgeNode),
+    edges: Schema.Array(OrchestratorMcpCommanderKnowledgeEdge),
+  }),
+  nextActions: Schema.Array(Schema.String),
+});
+export type OrchestratorMcpCommanderPlanResult = typeof OrchestratorMcpCommanderPlanResult.Type;
+
+export const OrchestratorMcpCommanderDispatchResult = Schema.Struct({
+  plan: OrchestratorMcpCommanderPlanResult,
+  dispatched: Schema.Array(
+    Schema.Struct({
+      assignmentId: Schema.String,
+      taskId: NodeId,
+      childThreadId: Schema.NullOr(ThreadId),
+      status: OrchestratorMcpDelegatedTaskStatus,
+    }),
+  ),
+  deferred: Schema.Array(Schema.String),
+  failures: Schema.Array(
+    Schema.Struct({
+      assignmentId: Schema.String,
+      message: Schema.String,
+    }),
+  ),
+});
+export type OrchestratorMcpCommanderDispatchResult =
+  typeof OrchestratorMcpCommanderDispatchResult.Type;
+
 export const OrchestratorMcpScheduleTaskInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   projectId: OrchestratorMcpProjectTarget,

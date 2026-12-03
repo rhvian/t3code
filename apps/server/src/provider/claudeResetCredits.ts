@@ -209,11 +209,12 @@ const withClaudeHeaders = (token: string, version: string) =>
 
 // Self-use build: never read Claude credential files for a usage display.
 // Redeeming a credit stays available as an explicit user action below.
-export const readClaudeResetCredits = Effect.fn("readClaudeResetCredits")(
-  function* (_configDir: string, _version: string) {
-    return undefined;
-  },
-);
+export const readClaudeResetCredits = Effect.fn("readClaudeResetCredits")(function* (
+  _configDir: string,
+  _version: string,
+) {
+  return undefined;
+});
 
 export const readClaudeOauthAccount = (accountConfigPath: string) =>
   readJson(Config, accountConfigPath).pipe(

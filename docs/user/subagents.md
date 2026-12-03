@@ -11,6 +11,10 @@ T3 Code supports running parallel agents—either spawned natively by a provider
 
 > Tip: Type `@` and part of a model name (such as `@opus` or `@opus:opencode`) in your prompt to tell the agent which model to delegate to without changing the current thread's model.
 
+## Commander dispatch
+
+`commander_plan` turns a local coding goal into a task graph with agent matches, assignment prompts, waves, and a knowledge graph. `commander_dispatch` starts the ready wave through `delegate_task` and returns the dispatched task ids plus deferred assignments. After a wave finishes, pass its status, changed files, tests, and failures back as feedback so the next plan can replan dependent work with the updated graph.
+
 ## Follow and manage subagents
 
 - **Inspect**: Click a subagent card in the conversation or open **Agents** in the thread to view its timeline.

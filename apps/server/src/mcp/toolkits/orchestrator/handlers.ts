@@ -1,6 +1,10 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import {
+  OrchestratorMcpFailure,
+  type OrchestratorMcpCommanderDispatchResult,
+} from "@t3tools/contracts";
 import { OrchestratorToolkit } from "./tools.ts";
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
@@ -11,6 +15,15 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as ThreadMetadataMcpService from "../../ThreadMetadataMcpService.ts";
+import * as CommanderPlanner from "../../../commander/CommanderPlanner.ts";
+
+const commanderRequestId = (assignmentId: string, prompt: string) => {
+  let hash = 5381;
+  for (let index = 0; index < prompt.length; index += 1) {
+    hash = ((hash << 5) + hash + prompt.charCodeAt(index)) >>> 0;
+  }
+  return `commander:${assignmentId}:${hash.toString(36)}`;
+};
 
 const handlers = {
   orchestrator_capabilities: McpToolAccess.reads((input) =>
@@ -25,6 +38,64 @@ const handlers = {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
       return yield* service.delegateTask(scope, input);
+    }),
+  ),
+  commander_plan: McpToolAccess.readsAsCaller((input) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const capabilities = yield* service.capabilities(scope, {});
+      return CommanderPlanner.planCommander({ planInput: input, capabilities });
+    }),
+  ),
+  commander_dispatch: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const capabilities = yield* service.capabilities(scope, {});
+      const plan = CommanderPlanner.planCommander({ planInput: input, capabilities });
+      const completed = CommanderPlanner.completedAssignmentIds(input.feedback);
+      const ready = CommanderPlanner.readyAssignments(plan, completed, input.maxParallel);
+      const dispatchedResults: Array<OrchestratorMcpCommanderDispatchResult["dispatched"][number]> =
+        [];
+      const failures: Array<{ readonly assignmentId: string; readonly message: string }> = [];
+      for (const assignment of ready) {
+        const result = yield* service
+          .delegateTask(scope, {
+            task: assignment.prompt,
+            target: {
+              providerInstanceId: assignment.agent.providerInstanceId,
+              model: assignment.agent.model,
+            },
+            title: assignment.title,
+            role: assignment.role,
+            isolation: assignment.isolation,
+            mode: "async",
+            clientRequestId: commanderRequestId(assignment.id, assignment.prompt),
+          })
+          .pipe(Effect.result);
+        if (Result.isSuccess(result)) {
+          dispatchedResults.push({
+            assignmentId: assignment.id,
+            taskId: result.success.taskId,
+            childThreadId: result.success.childThreadId,
+            status: result.success.status,
+          });
+        } else {
+          failures.push({ assignmentId: assignment.id, message: result.failure.message });
+        }
+      }
+      const dispatchedIds = new Set(dispatchedResults.map((item) => item.assignmentId));
+      return {
+        plan,
+        dispatched: dispatchedResults,
+        deferred: plan.assignments
+          .filter(
+            (assignment) => !completed.has(assignment.id) && !dispatchedIds.has(assignment.id),
+          )
+          .map((assignment) => assignment.id),
+        failures,
+      };
     }),
   ),
   task_status: McpToolAccess.actsAsCaller(({ taskId }) =>

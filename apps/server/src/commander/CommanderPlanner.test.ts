@@ -1,0 +1,134 @@
+import {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type OrchestratorMcpCapabilitiesResult,
+} from "@t3tools/contracts";
+import { assert, it } from "@effect/vitest";
+
+import * as CommanderPlanner from "./CommanderPlanner.ts";
+
+const capabilities: OrchestratorMcpCapabilitiesResult = {
+  parentThreadId: null,
+  inheritedProviderInstanceId: ProviderInstanceId.make("codex"),
+  inheritedModel: "gpt-5",
+  inheritedOptions: [],
+  runtimeMode: "approval-required",
+  interactionMode: "default",
+  providers: [
+    {
+      providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+      driverKind: ProviderDriverKind.make("claudeAgent"),
+      displayName: "Claude",
+      models: [
+        { id: "opus", label: "Claude Opus" },
+        { id: "sonnet", label: "Claude Sonnet" },
+        { id: "haiku", label: "Claude Haiku" },
+      ],
+      canRunChildTask: true,
+      canRunCrossProviderChildTask: true,
+      constraints: [],
+    },
+    {
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      driverKind: ProviderDriverKind.make("codex"),
+      displayName: "Codex",
+      models: [{ id: "gpt-5", label: "GPT-5" }],
+      canRunChildTask: true,
+      canRunCrossProviderChildTask: true,
+      constraints: [],
+    },
+  ],
+  features: {
+    appOwnedSubagents: true,
+    asyncPolling: true,
+    cancellation: true,
+    batchThreadCreation: true,
+    threadManagement: true,
+    incrementalThreadRead: true,
+    scheduledTasks: true,
+    maxBatchThreads: 20,
+  },
+};
+
+it("plans a bug fix as recon, fix, verify, and review waves", () => {
+  const plan = CommanderPlanner.planCommander({
+    planInput: { goal: "Fix the failing parser test", risk: "high" },
+    capabilities,
+  });
+
+  assert.deepEqual(
+    plan.assignments.map((assignment) => assignment.id),
+    ["recon", "fix", "verify", "review"],
+  );
+  assert.deepEqual(plan.waves, [["recon"], ["fix"], ["verify"], ["review"]]);
+  assert.equal(
+    plan.assignments.find((assignment) => assignment.id === "fix")?.isolation,
+    "worktree",
+  );
+});
+
+it("matches research and implementation work to different agents", () => {
+  const plan = CommanderPlanner.planCommander({
+    planInput: { goal: "Fix the failing parser test" },
+    capabilities,
+  });
+
+  const recon = plan.assignments.find((assignment) => assignment.id === "recon");
+  const fix = plan.assignments.find((assignment) => assignment.id === "fix");
+  assert.equal(recon?.agent.model, "opus");
+  assert.equal(fix?.agent.driverKind, ProviderDriverKind.make("codex"));
+});
+
+it("builds assignment prompts with acceptance, verification, and report format", () => {
+  const plan = CommanderPlanner.planCommander({
+    planInput: {
+      goal: "Add a commander dispatch tool",
+      context: "The tool must stay local and reuse delegate_task.",
+      constraints: "Do not add cloud services.",
+      knowledge: [
+        {
+          id: "delegate",
+          kind: "tool",
+          label: "delegate_task",
+          detail: "Starts one child agent with only the task text.",
+        },
+      ],
+    },
+    capabilities,
+  });
+
+  const prompt = plan.assignments[0]?.prompt ?? "";
+  assert.include(prompt, "Acceptance criteria:");
+  assert.include(prompt, "Verification:");
+  assert.include(prompt, "Report format:");
+  assert.include(prompt, "delegate_task");
+  assert.include(prompt, "Do not add cloud services.");
+});
+
+it("turns feedback into completed assignments and knowledge graph edges", () => {
+  const feedback = [
+    {
+      assignmentId: "recon",
+      status: "completed",
+      summary: "The parser fails on empty input.",
+      tests: ["parser test reproduced the failure"],
+    },
+  ];
+  const plan = CommanderPlanner.planCommander({
+    planInput: { goal: "Fix the failing parser test", feedback },
+    capabilities,
+  });
+
+  assert.deepEqual(
+    CommanderPlanner.readyAssignments(
+      plan,
+      CommanderPlanner.completedAssignmentIds(feedback),
+      3,
+    ).map((assignment) => assignment.id),
+    ["fix"],
+  );
+  assert.include(
+    plan.knowledgeGraph.edges.map((edge) => `${edge.from}->${edge.to}:${edge.kind}`),
+    "feedback:recon:0->assignment:recon:reports_on",
+  );
+});
