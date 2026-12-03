@@ -765,6 +765,7 @@ export const OrchestratorMcpCommanderKnowledge = Schema.Struct({
 export type OrchestratorMcpCommanderKnowledge = typeof OrchestratorMcpCommanderKnowledge.Type;
 
 export const OrchestratorMcpCommanderPlanInput = Schema.Struct({
+  runId: Schema.optional(Schema.String),
   goal: OrchestratorMcpPrompt,
   context: Schema.optional(OrchestratorMcpPrompt),
   constraints: Schema.optional(OrchestratorMcpPrompt),
@@ -857,8 +858,22 @@ export const OrchestratorMcpCommanderPlanResult = Schema.Struct({
 });
 export type OrchestratorMcpCommanderPlanResult = typeof OrchestratorMcpCommanderPlanResult.Type;
 
+export const OrchestratorMcpCommanderAssignmentState = Schema.Struct({
+  assignmentId: Schema.String,
+  status: Schema.String,
+  attempt: PositiveInt,
+  supersedes: Schema.optional(Schema.String),
+  taskId: Schema.optional(NodeId),
+  childThreadId: Schema.optional(ThreadId),
+  summary: Schema.optional(Schema.String),
+});
+export type OrchestratorMcpCommanderAssignmentState =
+  typeof OrchestratorMcpCommanderAssignmentState.Type;
+
 export const OrchestratorMcpCommanderDispatchResult = Schema.Struct({
+  runId: Schema.String,
   plan: OrchestratorMcpCommanderPlanResult,
+  assignments: Schema.Array(OrchestratorMcpCommanderAssignmentState),
   dispatched: Schema.Array(
     Schema.Struct({
       assignmentId: Schema.String,

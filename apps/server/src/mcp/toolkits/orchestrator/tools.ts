@@ -53,6 +53,7 @@ import * as RemoteDelegation from "../../../peer/RemoteDelegation.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as ThreadMetadataMcpService from "../../ThreadMetadataMcpService.ts";
+import * as CommanderAssignmentStore from "../../../commander/CommanderAssignmentStore.ts";
 
 const dependencies = [
   McpInvocationContext.McpInvocationContext,
@@ -69,6 +70,10 @@ const linkingDependencies = [
 ];
 /** A send there may record a follow-up to a remote task. */
 const sendDependencies = [...dependencies, RemoteDelegation.RemoteDelegation];
+const commanderDispatchDependencies = [
+  ...dependencies,
+  CommanderAssignmentStore.CommanderAssignmentStore,
+];
 const threadMetadataDependencies = [
   McpInvocationContext.McpInvocationContext,
   ThreadManagementService.ThreadManagementService,
@@ -125,7 +130,7 @@ const CommanderDispatchTool = Tool.make("commander_dispatch", {
   success: OrchestratorMcpCommanderDispatchResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
-  dependencies,
+  dependencies: commanderDispatchDependencies,
 })
   .annotate(Tool.Title, "Dispatch commander assignments")
   .annotate(Tool.Destructive, true)
