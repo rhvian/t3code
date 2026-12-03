@@ -22,6 +22,7 @@ import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as ThreadMetadataMcpService from "../../ThreadMetadataMcpService.ts";
 import * as CommanderPlanner from "../../../commander/CommanderPlanner.ts";
 import * as CommanderAssignmentStore from "../../../commander/CommanderAssignmentStore.ts";
+import { redactCommanderText } from "../../../commander/CommanderSecrets.ts";
 
 const hashText = (text: string) => {
   let hash = 5381;
@@ -259,7 +260,10 @@ const handlers = {
             })
             .pipe(Effect.mapError(storeFailure));
         } else {
-          failures.push({ assignmentId: assignment.id, message: result.failure.message });
+          failures.push({
+            assignmentId: assignment.id,
+            message: redactCommanderText(result.failure.message),
+          });
           yield* store
             .recordDispatchFailure({
               runId,

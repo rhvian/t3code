@@ -272,6 +272,28 @@ it("does not retry an assignment after an external action receipt", () => {
   );
 });
 
+it("redacts secret-shaped values from plans and knowledge graphs", () => {
+  const secret = "sk-testsecret1234567890";
+  const plan = CommanderPlanner.planCommander({
+    planInput: {
+      goal: "Fix the failing parser test",
+      context: `Use api_key=${secret} only in the local shell.`,
+      feedback: [
+        {
+          assignmentId: "recon",
+          status: "failed",
+          summary: `Provider rejected ${secret}`,
+          failures: [`token=${secret}`],
+        },
+      ],
+    },
+    capabilities,
+  });
+  const serialized = JSON.stringify(plan);
+  assert.notInclude(serialized, secret);
+  assert.include(serialized, "[redacted]");
+});
+
 it("turns feedback into completed assignments and knowledge graph edges", () => {
   const feedback = [
     {

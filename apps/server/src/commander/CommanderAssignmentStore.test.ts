@@ -110,13 +110,14 @@ layer("CommanderAssignmentStore", (it) => {
           {
             assignmentId: "recon",
             status: "completed",
-            summary: "Done, trust me.",
+            summary: "Done, trust me. api_key=sk-testsecret1234567890",
           },
         ],
         now,
       });
       const needsEvidence = yield* store.listAssignments("run-1");
       assert.equal(needsEvidence[0]?.status, "needs_evidence");
+      assert.notInclude(needsEvidence[0]?.summary ?? "", "sk-testsecret1234567890");
 
       yield* store.markStalled({
         runId: "run-1",

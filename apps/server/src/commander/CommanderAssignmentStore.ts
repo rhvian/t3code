@@ -13,6 +13,8 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
 
+import { redactCommanderStrings, redactCommanderText } from "./CommanderSecrets.ts";
+
 export class CommanderAssignmentStoreError extends Schema.TaggedError<CommanderAssignmentStoreError>()(
   "CommanderAssignmentStoreError",
   {
@@ -270,7 +272,7 @@ const make = Effect.gen(function* () {
     readonly now: string;
   }) => sql`
     INSERT INTO commander_assignment_events (run_id, assignment_id, event_type, detail, created_at)
-    VALUES (${input.runId}, ${input.assignmentId}, ${input.eventType}, ${input.detail}, ${input.now})
+    VALUES (${input.runId}, ${input.assignmentId}, ${input.eventType}, ${redactCommanderText(input.detail)}, ${input.now})
   `;
 
   return CommanderAssignmentStore.of({
@@ -280,8 +282,8 @@ const make = Effect.gen(function* () {
           run_id, environment_id, parent_thread_id, goal, context, constraints, created_at, updated_at
         )
         VALUES (
-          ${input.runId}, ${input.environmentId}, ${input.parentThreadId}, ${input.goal},
-          ${input.context ?? null}, ${input.constraints ?? null}, ${input.now}, ${input.now}
+          ${input.runId}, ${input.environmentId}, ${input.parentThreadId}, ${redactCommanderText(input.goal)},
+          ${input.context === undefined ? null : redactCommanderText(input.context)}, ${input.constraints === undefined ? null : redactCommanderText(input.constraints)}, ${input.now}, ${input.now}
         )
         ON CONFLICT (run_id) DO UPDATE SET
           goal = excluded.goal,
@@ -310,11 +312,11 @@ const make = Effect.gen(function* () {
                 changed_files, tests, evidence, failures, created_at, updated_at
               )
               VALUES (
-                ${input.runId}, ${assignment.id}, ${assignment.title}, ${assignment.kind},
+                ${input.runId}, ${assignment.id}, ${redactCommanderText(assignment.title)}, ${assignment.kind},
                 ${assignment.role}, ${assignment.attempt}, ${assignment.supersedes ?? null},
                 ${encodeStringArray(assignment.dependsOn)}, ${encodeUnknown(assignment.agent)},
-                ${assignment.isolation}, ${assignment.prompt}, ${encodeStringArray(assignment.acceptance)},
-                ${encodeStringArray(assignment.verification)}, ${encodeStringArray(assignment.reportFormat)},
+                ${assignment.isolation}, ${redactCommanderText(assignment.prompt)}, ${encodeStringArray(redactCommanderStrings(assignment.acceptance))},
+                ${encodeStringArray(redactCommanderStrings(assignment.verification))}, ${encodeStringArray(redactCommanderStrings(assignment.reportFormat))},
                 'planned', '[]', '[]', '[]', '[]', ${input.now}, ${input.now}
               )
               ON CONFLICT (run_id, assignment_id) DO UPDATE SET
@@ -358,12 +360,12 @@ const make = Effect.gen(function* () {
                   UPDATE commander_assignments
                   SET
                     status = ${nextStatus},
-                    summary = ${item.summary},
-                    changed_files = ${encodeStringArray(item.changedFiles ?? [])},
-                    tests = ${encodeStringArray(item.tests ?? [])},
-                    evidence = ${encodeStringArray(item.evidence ?? [])},
-                    failures = ${encodeStringArray(item.failures ?? [])},
-                    external_actions = ${encodeUnknown(item.externalActions ?? [])},
+                    summary = ${redactCommanderText(item.summary)},
+                    changed_files = ${encodeStringArray(redactCommanderStrings(item.changedFiles))},
+                    tests = ${encodeStringArray(redactCommanderStrings(item.tests))},
+                    evidence = ${encodeStringArray(redactCommanderStrings(item.evidence))},
+                    failures = ${encodeStringArray(redactCommanderStrings(item.failures))},
+                    external_actions = ${encodeUnknown((item.externalActions ?? []).map((action) => ({ ...action, ...(action.receipt === undefined ? {} : { receipt: redactCommanderText(action.receipt) }) })))},
                     stall_reason = CASE WHEN ${clearStall ? 1 : 0} = 1 THEN NULL ELSE stall_reason END,
                     same_error_count = CASE WHEN ${clearStall ? 1 : 0} = 1 THEN 0 ELSE same_error_count END,
                     updated_at = ${input.now}

@@ -9,6 +9,8 @@ import type {
   OrchestratorMcpTaskRole,
 } from "@t3tools/contracts";
 
+import { redactCommanderStrings, redactCommanderText } from "./CommanderSecrets.ts";
+
 interface TaskTemplate {
   readonly id: string;
   readonly title: string;
@@ -786,12 +788,55 @@ export function readyAssignments(
     .slice(0, limit);
 }
 
+function sanitizePlanInput(
+  planInput: OrchestratorMcpCommanderPlanInput,
+): OrchestratorMcpCommanderPlanInput {
+  return {
+    ...planInput,
+    goal: redactCommanderText(planInput.goal),
+    ...(planInput.context === undefined ? {} : { context: redactCommanderText(planInput.context) }),
+    ...(planInput.constraints === undefined
+      ? {}
+      : { constraints: redactCommanderText(planInput.constraints) }),
+    feedback: (planInput.feedback ?? []).map((item) => ({
+      ...item,
+      summary: redactCommanderText(item.summary),
+      changedFiles: [...redactCommanderStrings(item.changedFiles)],
+      tests: [...redactCommanderStrings(item.tests)],
+      evidence: [...redactCommanderStrings(item.evidence)],
+      failures: [...redactCommanderStrings(item.failures)],
+      externalActions: (item.externalActions ?? []).map((action) => ({
+        ...action,
+        ...(action.receipt === undefined ? {} : { receipt: redactCommanderText(action.receipt) }),
+      })),
+    })),
+    knowledge: (planInput.knowledge ?? []).map((item) => ({
+      ...item,
+      label: redactCommanderText(item.label),
+      ...(item.detail === undefined ? {} : { detail: redactCommanderText(item.detail) }),
+    })),
+    ...(planInput.priorGraph === undefined
+      ? {}
+      : {
+          priorGraph: {
+            nodes: planInput.priorGraph.nodes.map((node) => ({
+              ...node,
+              label: redactCommanderText(node.label),
+              ...(node.detail === undefined ? {} : { detail: redactCommanderText(node.detail) }),
+            })),
+            edges: planInput.priorGraph.edges,
+          },
+        }),
+  };
+}
+
 export function planCommander(input: {
   readonly planInput: OrchestratorMcpCommanderPlanInput;
   readonly capabilities: OrchestratorMcpCapabilitiesResult;
 }): OrchestratorMcpCommanderPlanResult {
-  const templates = templatesWithRetries(input.planInput);
-  const failed = failedFeedbackByAssignment(input.planInput.feedback);
+  const planInput = sanitizePlanInput(input.planInput);
+  const templates = templatesWithRetries(planInput);
+  const failed = failedFeedbackByAssignment(planInput.feedback);
   const agentScores = new Map<string, OrchestratorMcpCommanderPlanResult["agentScores"][number]>();
   const assignments = templates.flatMap((template) => {
     const failedFeedback =
@@ -799,7 +844,7 @@ export function planCommander(input: {
     const chosen = chooseAgent({
       kind: template.kind,
       capabilities: input.capabilities,
-      performance: input.planInput.agentPerformance,
+      performance: planInput.agentPerformance,
       exclude:
         failedFeedback?.providerInstanceId === undefined || failedFeedback.model === undefined
           ? undefined
@@ -825,10 +870,8 @@ export function planCommander(input: {
         dependsOn: [...template.dependsOn],
         agent,
         isolation:
-          template.kind === "implementation" && input.planInput.risk === "high"
-            ? "worktree"
-            : "shared",
-        prompt: buildPrompt({ planInput: input.planInput, template, agent }),
+          template.kind === "implementation" && planInput.risk === "high" ? "worktree" : "shared",
+        prompt: buildPrompt({ planInput: planInput, template, agent }),
         acceptance: [...template.acceptance],
         verification: [...template.verification],
         reportFormat: [...REPORT_FORMAT],
@@ -849,19 +892,19 @@ export function planCommander(input: {
       detail: assignment.agent.reason,
     });
   }
-  const knowledgeNodes = (input.planInput.knowledge ?? []).map((item) => ({
+  const knowledgeNodes = (planInput.knowledge ?? []).map((item) => ({
     id: `knowledge:${item.id}`,
     kind: item.kind,
     label: item.label,
     ...(item.detail === undefined ? {} : { detail: item.detail }),
   }));
-  const feedbackNodes = (input.planInput.feedback ?? []).map((item, index) => ({
+  const feedbackNodes = (planInput.feedback ?? []).map((item, index) => ({
     id: `feedback:${item.assignmentId}:${index}`,
     kind: "feedback",
     label: `${item.assignmentId}: ${item.status}`,
     detail: item.summary,
   }));
-  const artifactNodes = (input.planInput.feedback ?? []).flatMap((item) => [
+  const artifactNodes = (planInput.feedback ?? []).flatMap((item) => [
     ...(item.changedFiles ?? []).map((file) => ({
       id: `file:${file}`,
       kind: "file",
@@ -878,15 +921,15 @@ export function planCommander(input: {
       label: failure,
     })),
   ]);
-  const priorNodes = input.planInput.priorGraph?.nodes ?? [];
-  const priorEdges = input.planInput.priorGraph?.edges ?? [];
+  const priorNodes = planInput.priorGraph?.nodes ?? [];
+  const priorEdges = planInput.priorGraph?.edges ?? [];
   const nodeById = new Map<
     string,
     OrchestratorMcpCommanderPlanResult["knowledgeGraph"]["nodes"][number]
   >();
   for (const node of [
     ...priorNodes,
-    { id: "goal", kind: "goal", label: input.planInput.goal },
+    { id: "goal", kind: "goal", label: planInput.goal },
     ...assignments.map((assignment) => ({
       id: `assignment:${assignment.id}`,
       kind: "assignment",
@@ -931,7 +974,7 @@ export function planCommander(input: {
     }
   }
   for (const node of knowledgeNodes) addEdge({ from: node.id, to: "goal", kind: "informs" });
-  (input.planInput.feedback ?? []).forEach((item, index) => {
+  (planInput.feedback ?? []).forEach((item, index) => {
     if (!assignmentIds.has(item.assignmentId)) return;
     addEdge({
       from: `feedback:${item.assignmentId}:${index}`,
@@ -957,7 +1000,7 @@ export function planCommander(input: {
     );
   });
   return {
-    goal: input.planInput.goal,
+    goal: planInput.goal,
     summary:
       assignments.length === 0
         ? "No provider model is available for commander dispatch."
@@ -977,7 +1020,7 @@ export function planCommander(input: {
             "Collect each result with task_status and feed status, changed files, tests, failures, agent performance, and the returned knowledgeGraph back into commander_plan as priorGraph.",
             "Failed assignments produce retry assignments unless the node is stalled by repeated errors or budget exhaustion.",
           ],
-    budget: commanderBudgetState(input.planInput),
-    stalled: stalledAssignments(input.planInput),
+    budget: commanderBudgetState(planInput),
+    stalled: stalledAssignments(planInput),
   };
 }
