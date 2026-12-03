@@ -37,6 +37,65 @@ It works with Claude Code, Codex, Cursor, OpenCode, Grok Build, Antigravity, Kir
 - **Fast.** Performance is a feature here. We measure it, and we treat a dropped frame as a bug.
 - **Open.** Source code is MIT licensed. If you don't like something, fork it under your own branding (see [Trademarks and forks](#trademarks-and-forks)).
 
+## Self-use fork changes (rhvian/t3code)
+
+This fork is a local personal build. Scope is deliberately narrow: prevent privacy and API-key leakage, remove telemetry and unnecessary outbound reporting, and add a local commander layer for coding-agent dispatch. Permission modes and sandboxing are upstream behavior and are not changed by this fork.
+
+### Branches and baselines
+
+- `selfuse/no-telemetry`: privacy and no-telemetry patch. Current patch baseline is upstream `v0.1.13` (`bc0f04da94f64b5e487c598761a43b4cf06b2ac9`).
+- `selfuse/commander`: `selfuse/no-telemetry` plus the local commander layer. Commander MVP commit: `49b8e9b0d46b0059a0d5e3e3603d48953433c66e`. Commander enhancement commit: `3e4ec8ff0ed9143e48348c22fda5e7d6b46fb054`.
+- Upstream tracking follows stable releases only, not nightly builds. Each stable update must re-apply this checklist, re-audit new code for telemetry, outbound calls, and credential-file reads, run the original tests, grep for `ingest.t3.codes` and the built-in PostHog key, then rebuild and publish the portable zip to this fork's releases.
+
+### Privacy and no-telemetry changes
+
+| Area                 | File                                                         | Change                                                                                                                                                           |
+| -------------------- | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Telemetry defaults   | `apps/server/src/telemetry/AnalyticsService.ts`              | Built-in PostHog/ingest key and host defaults are emptied; telemetry is disabled by default and also disabled when key or host is empty.                         |
+| Relay tracing        | `packages/shared/src/otelEnvironment.ts`                     | Relay tracing defaults to `false`.                                                                                                                               |
+| Relay publishing     | `apps/server/src/relay/AgentAwarenessRelay.ts`               | Added `layerDisabled`, a no-op publish/drain/catch-up/start layer for the self-use build. The upstream `layer` export is retained and marked `@public` for knip. |
+| Server wiring        | `apps/server/src/server.ts`                                  | Production wiring uses the disabled relay layer and disabled Cursor usage-account scanning.                                                                      |
+| Desktop updates      | `apps/desktop/src/app/DesktopConfig.ts`                      | Auto-update is disabled by default unless `T3CODE_DISABLE_AUTO_UPDATE` is explicitly set.                                                                        |
+| npm release lookup   | `apps/server/src/cloud/npmRelease.ts`                        | Rewritten to validate input and always return `null`, removing the npm release outbound check.                                                                   |
+| OpenCode usage probe | `packages/provider-opencode/src/server/usageLimits.ts`       | Legacy usage reader returns unavailable/unsupported without reading `auth.json` or credential SQLite data.                                                       |
+| Grok usage probe     | `packages/provider-grok/src/server/usageLimits.ts`           | `readGrokAccount` returns unsupported without reading `~/.grok/auth.json` or calling the billing API.                                                            |
+| Cursor usage probe   | `packages/provider-cursor/src/server/usageLimits.ts`         | Returns unsupported without exchanging or sending Cursor API keys or tokens.                                                                                     |
+| Cursor account scan  | `packages/provider-cursor/src/server/CursorUsageAccounts.ts` | Added `layerDisabled`; scan returns `[]` and persistence wait is a no-op.                                                                                        |
+| Claude reset credits | `apps/server/src/provider/claudeResetCredits.ts`             | `readClaudeResetCredits` returns `undefined` without reading `.credentials.json`. `consumeClaudeResetCredit` is intentionally kept.                              |
+| Codex ChatGPT models | `apps/server/src/provider/CodexChatGptModels.ts`             | Returns native models without calling `https://api.openai.com/v1/models` with the account token.                                                                 |
+| User docs            | `docs/user/telemetry.md`                                     | Rewritten for the self-use build.                                                                                                                                |
+
+Test files updated with the privacy patch: `packages/shared/src/otelEnvironment.test.ts`, `packages/provider-cursor/src/server/usageLimits.test.ts`, `apps/server/src/provider/claudeResetCredits.test.ts`, `apps/server/src/cloud/npmRelease.test.ts`, `apps/server/src/provider/CodexChatGptModels.test.ts`, and `apps/desktop/src/updates/updatesTestHarness.ts`. The desktop update harness explicitly sets `T3CODE_DISABLE_AUTO_UPDATE: "false"` so update-machinery tests can still opt back in.
+
+Intentionally not changed: provider CLIs' own sign-in and update behavior; Codex home `auth.json` handling required for normal provider operation; Cursor driver/auth use of `CURSOR_API_KEY` for normal provider operation; pure Muse usage converters; user-configured OTLP export to the user's own receiver; Codex managed token broker required at runtime.
+
+### Local commander changes
+
+| Area                | File                                                    | Change                                                                                                                                                                                                                                                                                                                                 |
+| ------------------- | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Commander contracts | `packages/contracts/src/orchestratorMcp.ts`             | Added commander task kinds, feedback, knowledge, plan input/result, assignments, agent scores, dispatch result, `priorGraph`, and `agentPerformance` schemas. Assignments carry `attempt` and optional `supersedes`.                                                                                                                   |
+| Commander planner   | `apps/server/src/commander/CommanderPlanner.ts`         | Pure planner: classifies the goal, builds a dependency-ordered task graph, matches agents by capability and recorded performance, generates structured assignment prompts, computes waves, merges the prior knowledge graph, records changed files/tests/failures as graph nodes, and creates retry assignments after failed feedback. |
+| Commander tests     | `apps/server/src/commander/CommanderPlanner.test.ts`    | Covers bugfix waves and worktree isolation, agent matching, prompt contents, feedback completion, performance-based matching, retry creation, prior-graph merge, and changed-file graph edges.                                                                                                                                         |
+| MCP tools           | `apps/server/src/mcp/toolkits/orchestrator/tools.ts`    | Added hidden internal MCP tools `commander_plan` and `commander_dispatch`.                                                                                                                                                                                                                                                             |
+| MCP handlers        | `apps/server/src/mcp/toolkits/orchestrator/handlers.ts` | `commander_plan` reads capabilities as the caller and returns a plan. `commander_dispatch` plans, dispatches ready assignments through `delegateTask`, collects per-assignment failures without failing the whole call, and returns dispatched, deferred, and failed assignments.                                                      |
+| MCP exposure        | `apps/server/src/mcp/McpToolExposure.ts`                | Added `commander_plan` and `commander_dispatch` to direct tools.                                                                                                                                                                                                                                                                       |
+| MCP HTTP handoff    | `apps/server/src/mcp/McpHttpServer.ts`                  | Added `commander_dispatch` to handoff tools and flattened `dispatched` results into thread ids.                                                                                                                                                                                                                                        |
+| User docs           | `docs/user/subagents.md`                                | Documents commander planning, dispatch, feedback, `priorGraph`, `agentPerformance`, and retry behavior.                                                                                                                                                                                                                                |
+
+Commander behavior checklist:
+
+- `commander_plan` turns a local coding goal into assignments with dependencies, acceptance criteria, verification steps, report format, stop conditions, agent scores, waves, and a knowledge graph.
+- Agent matching uses `orchestrator_capabilities` plus optional `agentPerformance` successes, failures, kind, and last outcome.
+- `commander_dispatch` dispatches only ready assignments, up to `maxParallel` clamped to 1-8 with default 3.
+- Failed or blocked feedback creates a retry assignment with `attempt: 2` and `supersedes` pointing at the failed assignment. Dependents wait for the retry, and the failed agent is excluded from the retry when feedback names that agent and another agent is available.
+- The returned `knowledgeGraph` should be passed back as `priorGraph` on the next plan so module, file, test, failure, assignment, agent, and feedback context is not lost.
+
+### Verification recorded for this fork
+
+- v0.1.13 privacy patch: 13 test files and 186 tests passed; typecheck 43/43; grep found no `ingest.t3.codes`, `phc_XOWci`, `T3CODE_POSTHOG`, or `POSTHOG` in `apps/` and `packages/`.
+- Commander enhancement: CommanderPlanner and orchestrator tools tests passed (8 tests); contracts and server typechecks passed; lint and format passed for touched files.
+- Full `vp run check:changed` was attempted once for the commander MVP; its test phase timed out and was OOM-killed, so targeted checks above are the recorded verification for that change.
+
 ## Install
 
 ### Desktop app
