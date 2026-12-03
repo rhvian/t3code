@@ -28,6 +28,12 @@ interface AgentCandidate {
   readonly provider: OrchestratorMcpProviderCapability;
   readonly modelId: string;
   readonly modelLabel: string | undefined;
+  readonly capabilities: ReadonlyArray<string>;
+  readonly disabledKinds: ReadonlyArray<OrchestratorMcpCommanderTaskKind>;
+  readonly available: boolean;
+  readonly unavailableReason?: string;
+  readonly cost?: number;
+  readonly latencyMs?: number;
 }
 
 const REPORT_FORMAT = [
@@ -345,16 +351,70 @@ function classifyGoal(goal: string): ReadonlyArray<TaskTemplate> {
 
 function candidates(
   capabilities: OrchestratorMcpCapabilitiesResult,
+  profiles: OrchestratorMcpCommanderPlanInput["agentProfiles"],
 ): ReadonlyArray<AgentCandidate> {
-  const all = capabilities.providers.flatMap((provider) =>
-    provider.models.map((model) => ({
-      provider,
-      modelId: model.id,
-      modelLabel: model.label,
-    })),
+  return capabilities.providers.flatMap((provider) =>
+    provider.models.map((model) => {
+      const profile = (profiles ?? []).find(
+        (item) =>
+          item.providerInstanceId === provider.providerInstanceId &&
+          (item.model === undefined || item.model === model.id),
+      );
+      const available = provider.canRunChildTask && profile?.available !== false;
+      return {
+        provider,
+        modelId: model.id,
+        modelLabel: model.label,
+        capabilities: [...(profile?.capabilities ?? [])],
+        disabledKinds: [...(profile?.disabledKinds ?? [])],
+        available,
+        ...(available
+          ? {}
+          : {
+              unavailableReason:
+                profile?.unavailableReason ??
+                (provider.constraints.length > 0
+                  ? provider.constraints.join("; ")
+                  : "Provider cannot run child tasks."),
+            }),
+        ...(profile?.cost === undefined ? {} : { cost: profile.cost }),
+        ...(profile?.latencyMs === undefined ? {} : { latencyMs: profile.latencyMs }),
+      } satisfies AgentCandidate;
+    }),
   );
-  const runnable = all.filter((candidate) => candidate.provider.canRunChildTask);
-  return runnable.length > 0 ? runnable : all;
+}
+
+function agentRoster(
+  capabilities: OrchestratorMcpCapabilitiesResult,
+  planInput: OrchestratorMcpCommanderPlanInput,
+): OrchestratorMcpCommanderPlanResult["agentRoster"] {
+  return candidates(capabilities, planInput.agentProfiles).map((candidate) => {
+    const performance = (planInput.agentPerformance ?? []).filter(
+      (item) =>
+        item.providerInstanceId === candidate.provider.providerInstanceId &&
+        item.model === candidate.modelId,
+    );
+    return {
+      providerInstanceId: candidate.provider.providerInstanceId,
+      driverKind: candidate.provider.driverKind,
+      displayName: candidate.provider.displayName,
+      model: candidate.modelId,
+      capabilities: [...candidate.capabilities],
+      available: candidate.available,
+      ...(candidate.unavailableReason === undefined
+        ? {}
+        : { unavailableReason: candidate.unavailableReason }),
+      ...(candidate.cost === undefined ? {} : { cost: candidate.cost }),
+      ...(candidate.latencyMs === undefined ? {} : { latencyMs: candidate.latencyMs }),
+      successes: performance.reduce((sum, item) => sum + item.successes, 0),
+      failures: performance.reduce((sum, item) => sum + item.failures, 0),
+      ...(performance.find((item) => item.lastOutcome !== undefined)?.lastOutcome === undefined
+        ? {}
+        : {
+            lastOutcome: performance.find((item) => item.lastOutcome !== undefined)?.lastOutcome,
+          }),
+    };
+  });
 }
 
 function performanceScore(
@@ -424,6 +484,9 @@ function scoreCandidate(
     add(["haiku", "mini", "flash", "lite"], 8);
     add(["claude", "codex"], 6);
   }
+  if (candidate.capabilities.some((tag) => tag.toLowerCase() === kind)) score += 20;
+  if (candidate.cost !== undefined) score -= Math.min(10, Math.max(0, candidate.cost));
+  if (candidate.latencyMs !== undefined) score -= Math.min(10, candidate.latencyMs / 1000);
   return score + performanceScore(kind, candidate, performance);
 }
 
@@ -439,6 +502,7 @@ function chooseAgent(input: {
   readonly kind: OrchestratorMcpCommanderTaskKind;
   readonly capabilities: OrchestratorMcpCapabilitiesResult;
   readonly performance: OrchestratorMcpCommanderPlanInput["agentPerformance"];
+  readonly profiles: OrchestratorMcpCommanderPlanInput["agentProfiles"];
   readonly tieBreaker: OrchestratorMcpCommanderPlanInput["tieBreaker"];
   readonly contextHash: string;
   readonly exclude?: { readonly providerInstanceId: string; readonly model: string } | undefined;
@@ -451,7 +515,8 @@ function chooseAgent(input: {
       readonly contextHash: string;
     }
   | undefined {
-  const ranked = candidates(input.capabilities)
+  const ranked = candidates(input.capabilities, input.profiles)
+    .filter((candidate) => candidate.available && !candidate.disabledKinds.includes(input.kind))
     .map((candidate) => ({
       candidate,
       score: scoreCandidate(input.kind, candidate, input.capabilities, input.performance),
@@ -872,6 +937,13 @@ function sanitizePlanInput(
         ...(action.receipt === undefined ? {} : { receipt: redactCommanderText(action.receipt) }),
       })),
     })),
+    agentProfiles: (planInput.agentProfiles ?? []).map((profile) => ({
+      ...profile,
+      capabilities: [...redactCommanderStrings(profile.capabilities)],
+      ...(profile.unavailableReason === undefined
+        ? {}
+        : { unavailableReason: redactCommanderText(profile.unavailableReason) }),
+    })),
     knowledge: (planInput.knowledge ?? []).map((item) => ({
       ...item,
       label: redactCommanderText(item.label),
@@ -934,6 +1006,7 @@ export function planCommander(input: {
       kind: template.kind,
       capabilities: input.capabilities,
       performance: planInput.agentPerformance,
+      profiles: planInput.agentProfiles,
       tieBreaker: planInput.tieBreaker,
       contextHash: hashText(`${planInput.goal}\0${template.id}\0${template.kind}`),
       exclude:
@@ -1131,5 +1204,6 @@ export function planCommander(input: {
     stalled: stalledAssignments(planInput),
     decisionRouting,
     contextPack: planInput.contextPack ?? {},
+    agentRoster: agentRoster(input.capabilities, planInput),
   };
 }

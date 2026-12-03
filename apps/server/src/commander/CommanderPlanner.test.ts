@@ -347,6 +347,29 @@ it("keeps context packs isolated between projects", () => {
   assert.notInclude(beta.assignments[0]?.prompt ?? "", "src/alpha");
 });
 
+it("does not assign unavailable agents and explains why in the roster", () => {
+  const plan = CommanderPlanner.planCommander({
+    planInput: {
+      goal: "Fix the failing parser test",
+      agentProfiles: [
+        {
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          model: "gpt-5",
+          available: false,
+          unavailableReason: "Codex is not logged in.",
+          capabilities: ["implementation"],
+        },
+      ],
+    },
+    capabilities,
+  });
+  const fix = plan.assignments.find((assignment) => assignment.id === "fix");
+  assert.notEqual(fix?.agent.providerInstanceId, ProviderInstanceId.make("codex"));
+  const codex = plan.agentRoster.find((entry) => entry.model === "gpt-5");
+  assert.equal(codex?.available, false);
+  assert.equal(codex?.unavailableReason, "Codex is not logged in.");
+});
+
 it("turns feedback into completed assignments and knowledge graph edges", () => {
   const feedback = [
     {

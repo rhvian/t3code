@@ -835,6 +835,35 @@ export const OrchestratorMcpCommanderContextPack = Schema.Struct({
 });
 export type OrchestratorMcpCommanderContextPack = typeof OrchestratorMcpCommanderContextPack.Type;
 
+export const OrchestratorMcpCommanderAgentProfile = Schema.Struct({
+  providerInstanceId: ProviderInstanceId,
+  model: Schema.optional(Schema.String),
+  capabilities: Schema.optional(Schema.Array(Schema.String)),
+  disabledKinds: Schema.optional(Schema.Array(OrchestratorMcpCommanderTaskKind)),
+  available: Schema.optional(Schema.Boolean),
+  unavailableReason: Schema.optional(Schema.String),
+  cost: Schema.optional(Schema.Number),
+  latencyMs: Schema.optional(NonNegativeInt),
+});
+export type OrchestratorMcpCommanderAgentProfile = typeof OrchestratorMcpCommanderAgentProfile.Type;
+
+export const OrchestratorMcpCommanderAgentRosterEntry = Schema.Struct({
+  providerInstanceId: ProviderInstanceId,
+  driverKind: ProviderDriverKind,
+  displayName: Schema.NullOr(Schema.String),
+  model: Schema.String,
+  capabilities: Schema.Array(Schema.String),
+  available: Schema.Boolean,
+  unavailableReason: Schema.optional(Schema.String),
+  cost: Schema.optional(Schema.Number),
+  latencyMs: Schema.optional(NonNegativeInt),
+  successes: NonNegativeInt,
+  failures: NonNegativeInt,
+  lastOutcome: Schema.optional(Schema.String),
+});
+export type OrchestratorMcpCommanderAgentRosterEntry =
+  typeof OrchestratorMcpCommanderAgentRosterEntry.Type;
+
 export const OrchestratorMcpCommanderPlanInput = Schema.Struct({
   runId: Schema.optional(Schema.String),
   goal: OrchestratorMcpPrompt,
@@ -863,6 +892,7 @@ export const OrchestratorMcpCommanderPlanInput = Schema.Struct({
   budget: Schema.optional(OrchestratorMcpCommanderBudget),
   tieBreaker: Schema.optional(OrchestratorMcpCommanderTieBreaker),
   contextPack: Schema.optional(OrchestratorMcpCommanderContextPack),
+  agentProfiles: Schema.optional(Schema.Array(OrchestratorMcpCommanderAgentProfile)),
 });
 export type OrchestratorMcpCommanderPlanInput = typeof OrchestratorMcpCommanderPlanInput.Type;
 
@@ -933,6 +963,7 @@ export const OrchestratorMcpCommanderPlanResult = Schema.Struct({
   stalled: Schema.Array(OrchestratorMcpCommanderStalledAssignment),
   decisionRouting: Schema.Array(OrchestratorMcpCommanderDecisionChoice),
   contextPack: OrchestratorMcpCommanderContextPack,
+  agentRoster: Schema.Array(OrchestratorMcpCommanderAgentRosterEntry),
 });
 export type OrchestratorMcpCommanderPlanResult = typeof OrchestratorMcpCommanderPlanResult.Type;
 
