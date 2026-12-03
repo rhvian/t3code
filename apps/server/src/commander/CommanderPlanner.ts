@@ -471,15 +471,65 @@ const failedFeedbackByAssignment = (
       .map((item) => [item.assignmentId, item]),
   );
 
+const isCompletedStatus = (status: string) =>
+  ["completed", "complete", "passed", "pass", "done", "success"].includes(status.toLowerCase());
+
+export function evidenceSufficient(
+  kind: OrchestratorMcpCommanderTaskKind,
+  feedback: OrchestratorMcpCommanderFeedback,
+): boolean {
+  if (!isCompletedStatus(feedback.status)) return false;
+  const changed = feedback.changedFiles?.length ?? 0;
+  const tests = feedback.tests?.length ?? 0;
+  const evidence = feedback.evidence?.length ?? 0;
+  if (kind === "implementation" || kind === "integration") {
+    return changed > 0 && tests + evidence > 0;
+  }
+  if (kind === "test") return tests + evidence > 0;
+  return changed + tests + evidence > 0;
+}
+
+const completedFeedbackByAssignment = (
+  feedback: ReadonlyArray<OrchestratorMcpCommanderFeedback> | undefined,
+) =>
+  new Map(
+    (feedback ?? [])
+      .filter((item) => isCompletedStatus(item.status))
+      .map((item) => [item.assignmentId, item]),
+  );
+
 function templatesWithRetries(
   planInput: OrchestratorMcpCommanderPlanInput,
 ): ReadonlyArray<TaskTemplate> {
   const base = classifyGoal(planInput.goal);
   const failed = failedFeedbackByAssignment(planInput.feedback);
-  if (failed.size === 0) return base;
+  const completed = completedFeedbackByAssignment(planInput.feedback);
   const retryIdByOriginal = new Map<string, string>();
   const retries: Array<TaskTemplate> = [];
   for (const template of base) {
+    const completedFeedback = completed.get(template.id);
+    if (completedFeedback !== undefined && !evidenceSufficient(template.kind, completedFeedback)) {
+      const evidenceId = `${template.id}-evidence-1`;
+      retryIdByOriginal.set(template.id, evidenceId);
+      retries.push({
+        id: evidenceId,
+        title: `Collect evidence for: ${template.title}`,
+        kind: "test",
+        role: "test",
+        attempt: 2,
+        supersedes: template.id,
+        dependsOn: [...template.dependsOn],
+        objective:
+          "The previous attempt reported completion without enough observed evidence. Collect only the missing diff, changed-file, test, or tool evidence for the uncovered scope; do not redo work that evidence already covers.",
+        acceptance: [
+          "The report names the observed diff or changed files for the claimed work.",
+          "The report names test commands and results, or the exact blocker to running them.",
+          "Only uncovered scope is reworked; covered work is not repeated.",
+        ],
+        verification: ["Run the narrowest tests or checks that prove the claimed completion."],
+      });
+      continue;
+    }
     const feedback = failed.get(template.id);
     if (feedback === undefined) continue;
     const retryId = `${template.id}-retry-1`;
@@ -590,11 +640,29 @@ export function completedAssignmentIds(
 ): ReadonlySet<string> {
   return new Set(
     (feedback ?? [])
-      .filter((item) =>
-        ["completed", "complete", "passed", "pass", "done", "success"].includes(
-          item.status.toLowerCase(),
-        ),
+      .filter(
+        (item) =>
+          isCompletedStatus(item.status) &&
+          (item.changedFiles?.length ?? 0) +
+            (item.tests?.length ?? 0) +
+            (item.evidence?.length ?? 0) >
+            0,
       )
+      .map((item) => item.assignmentId),
+  );
+}
+
+export function acceptedAssignmentIds(
+  plan: OrchestratorMcpCommanderPlanResult,
+  feedback: ReadonlyArray<OrchestratorMcpCommanderFeedback> | undefined,
+): ReadonlySet<string> {
+  const kindById = new Map(plan.assignments.map((assignment) => [assignment.id, assignment.kind]));
+  return new Set(
+    (feedback ?? [])
+      .filter((item) => {
+        const kind = kindById.get(item.assignmentId);
+        return kind !== undefined && evidenceSufficient(kind, item);
+      })
       .map((item) => item.assignmentId),
   );
 }

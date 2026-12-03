@@ -70,6 +70,7 @@ layer("CommanderAssignmentStore", (it) => {
             summary: "The parser fails on empty input.",
             changedFiles: ["src/parser.ts"],
             tests: ["parser reproduction failed as expected"],
+            evidence: ["diff shows parser empty-input guard"],
           },
         ],
         now,
@@ -81,6 +82,21 @@ layer("CommanderAssignmentStore", (it) => {
         CommanderAssignmentStore.feedbackFromRecords(completed).map((item) => item.summary),
         ["The parser fails on empty input."],
       );
+      assert.deepEqual(completed[0]?.evidence, ["diff shows parser empty-input guard"]);
+
+      yield* store.recordFeedback({
+        runId: "run-1",
+        feedback: [
+          {
+            assignmentId: "recon",
+            status: "completed",
+            summary: "Done, trust me.",
+          },
+        ],
+        now,
+      });
+      const needsEvidence = yield* store.listAssignments("run-1");
+      assert.equal(needsEvidence[0]?.status, "needs_evidence");
     }),
   );
 });

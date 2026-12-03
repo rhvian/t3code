@@ -741,6 +741,7 @@ export const OrchestratorMcpCommanderFeedback = Schema.Struct({
   model: Schema.optional(Schema.String),
   changedFiles: Schema.optional(Schema.Array(Schema.String)),
   tests: Schema.optional(Schema.Array(Schema.String)),
+  evidence: Schema.optional(Schema.Array(Schema.String)),
   failures: Schema.optional(Schema.Array(Schema.String)),
 });
 export type OrchestratorMcpCommanderFeedback = typeof OrchestratorMcpCommanderFeedback.Type;

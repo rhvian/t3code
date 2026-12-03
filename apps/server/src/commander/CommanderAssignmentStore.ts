@@ -41,6 +41,7 @@ export interface CommanderAssignmentRecord {
   readonly summary?: string;
   readonly changedFiles: ReadonlyArray<string>;
   readonly tests: ReadonlyArray<string>;
+  readonly evidence: ReadonlyArray<string>;
   readonly failures: ReadonlyArray<string>;
   readonly createdAt: string;
   readonly updatedAt: string;
@@ -67,6 +68,7 @@ const AssignmentDbRow = Schema.Struct({
   summary: Schema.NullOr(Schema.String),
   changedFiles: Schema.fromJsonString(Schema.Array(Schema.String)),
   tests: Schema.fromJsonString(Schema.Array(Schema.String)),
+  evidence: Schema.fromJsonString(Schema.Array(Schema.String)),
   failures: Schema.fromJsonString(Schema.Array(Schema.String)),
   createdAt: Schema.String,
   updatedAt: Schema.String,
@@ -93,6 +95,7 @@ const toRecord = (row: typeof AssignmentDbRow.Type): CommanderAssignmentRecord =
   ...(row.summary === null ? {} : { summary: row.summary }),
   changedFiles: row.changedFiles,
   tests: row.tests,
+  evidence: row.evidence,
   failures: row.failures,
   createdAt: row.createdAt,
   updatedAt: row.updatedAt,
@@ -100,6 +103,11 @@ const toRecord = (row: typeof AssignmentDbRow.Type): CommanderAssignmentRecord =
 
 const encodeStringArray = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 const encodeUnknown = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
+const hasEvidence = (item: OrchestratorMcpCommanderFeedback) =>
+  (item.changedFiles?.length ?? 0) > 0 ||
+  (item.tests?.length ?? 0) > 0 ||
+  (item.evidence?.length ?? 0) > 0;
 
 const normalizeStatus = (status: string) => {
   const lower = status.toLowerCase();
@@ -126,6 +134,7 @@ export function feedbackFromRecords(
             model: record.agent.model,
             changedFiles: [...record.changedFiles],
             tests: [...record.tests],
+            evidence: [...record.evidence],
             failures: [...record.failures],
           },
         ],
@@ -202,6 +211,7 @@ const make = Effect.gen(function* () {
         summary AS "summary",
         changed_files AS "changedFiles",
         tests AS "tests",
+        evidence AS "evidence",
         failures AS "failures",
         created_at AS "createdAt",
         updated_at AS "updatedAt"
@@ -259,7 +269,7 @@ const make = Effect.gen(function* () {
               INSERT INTO commander_assignments (
                 run_id, assignment_id, title, kind, role, attempt, supersedes, depends_on,
                 agent, isolation, prompt, acceptance, verification, report_format, status,
-                changed_files, tests, failures, created_at, updated_at
+                changed_files, tests, evidence, failures, created_at, updated_at
               )
               VALUES (
                 ${input.runId}, ${assignment.id}, ${assignment.title}, ${assignment.kind},
@@ -267,7 +277,7 @@ const make = Effect.gen(function* () {
                 ${encodeStringArray(assignment.dependsOn)}, ${encodeUnknown(assignment.agent)},
                 ${assignment.isolation}, ${assignment.prompt}, ${encodeStringArray(assignment.acceptance)},
                 ${encodeStringArray(assignment.verification)}, ${encodeStringArray(assignment.reportFormat)},
-                'planned', '[]', '[]', '[]', ${input.now}, ${input.now}
+                'planned', '[]', '[]', '[]', '[]', ${input.now}, ${input.now}
               )
               ON CONFLICT (run_id, assignment_id) DO UPDATE SET
                 title = excluded.title,
@@ -305,10 +315,11 @@ const make = Effect.gen(function* () {
                 yield* sql`
                   UPDATE commander_assignments
                   SET
-                    status = ${normalizeStatus(item.status)},
+                    status = ${normalizeStatus(item.status) === "completed" && !hasEvidence(item) ? "needs_evidence" : normalizeStatus(item.status)},
                     summary = ${item.summary},
                     changed_files = ${encodeStringArray(item.changedFiles ?? [])},
                     tests = ${encodeStringArray(item.tests ?? [])},
+                    evidence = ${encodeStringArray(item.evidence ?? [])},
                     failures = ${encodeStringArray(item.failures ?? [])},
                     updated_at = ${input.now}
                   WHERE run_id = ${input.runId} AND assignment_id = ${item.assignmentId}

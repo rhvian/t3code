@@ -181,6 +181,40 @@ it("creates a retry assignment after failed feedback and merges the prior graph"
   );
 });
 
+it("rejects self-reported completion without evidence and creates an evidence task", () => {
+  const feedback = [
+    {
+      assignmentId: "recon",
+      status: "completed",
+      summary: "The parser fails on empty input.",
+      tests: ["parser test reproduced the failure"],
+    },
+    {
+      assignmentId: "fix",
+      status: "completed",
+      summary: "Fixed it.",
+    },
+  ];
+  const plan = CommanderPlanner.planCommander({
+    planInput: { goal: "Fix the failing parser test", feedback },
+    capabilities,
+  });
+
+  assert.equal(CommanderPlanner.acceptedAssignmentIds(plan, feedback).has("fix"), false);
+  assert.include(
+    plan.assignments.map((assignment) => assignment.id),
+    "fix-evidence-1",
+  );
+  assert.deepEqual(
+    CommanderPlanner.readyAssignments(
+      plan,
+      CommanderPlanner.acceptedAssignmentIds(plan, feedback),
+      3,
+    ).map((assignment) => assignment.id),
+    ["fix-evidence-1"],
+  );
+});
+
 it("turns feedback into completed assignments and knowledge graph edges", () => {
   const feedback = [
     {
