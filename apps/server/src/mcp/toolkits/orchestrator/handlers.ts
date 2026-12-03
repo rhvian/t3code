@@ -98,6 +98,8 @@ const toAssignmentState = (
     ? {}
     : { childThreadId: ThreadId.make(record.childThreadId) }),
   ...(record.summary === undefined ? {} : { summary: record.summary }),
+  ...(record.stallReason === undefined ? {} : { stallReason: record.stallReason }),
+  sameErrorCount: record.sameErrorCount,
 });
 
 const storeFailure = (error: CommanderAssignmentStore.CommanderAssignmentStoreError) =>
@@ -170,10 +172,17 @@ const handlers = {
         .upsertAssignments({ runId, assignments: plan.assignments, now })
         .pipe(Effect.mapError(storeFailure));
       yield* store.recordFeedback({ runId, feedback, now }).pipe(Effect.mapError(storeFailure));
+      yield* store
+        .markStalled({ runId, stalled: plan.stalled, now })
+        .pipe(Effect.mapError(storeFailure));
       const stored = yield* store.listAssignments(runId).pipe(Effect.mapError(storeFailure));
       const storedById = new Map(stored.map((record) => [record.assignmentId, record]));
-      const completed = CommanderPlanner.completedAssignmentIds(feedback);
-      const ready = CommanderPlanner.readyAssignments(plan, completed, input.maxParallel);
+      const completed = CommanderPlanner.acceptedAssignmentIds(plan, feedback);
+      const dispatchedBefore = stored.filter((record) => record.taskId !== undefined).length;
+      const remainingDispatches = Math.max(0, plan.budget.maxDispatches - dispatchedBefore);
+      const ready = CommanderPlanner.readyAssignments(plan, completed, input.maxParallel)
+        .filter((assignment) => storedById.get(assignment.id)?.status !== "stalled")
+        .slice(0, remainingDispatches);
       const dispatchedResults: Array<OrchestratorMcpCommanderDispatchResult["dispatched"][number]> =
         [];
       const failures: Array<{ readonly assignmentId: string; readonly message: string }> = [];

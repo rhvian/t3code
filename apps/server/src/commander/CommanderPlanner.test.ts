@@ -215,6 +215,41 @@ it("rejects self-reported completion without evidence and creates an evidence ta
   );
 });
 
+it("stalls repeated identical errors and does not count waiting for input as stall", () => {
+  const repeated = Array.from({ length: 3 }, () => ({
+    assignmentId: "recon",
+    status: "failed",
+    summary: "fixture mismatch",
+    failures: ["fixture mismatch"],
+  }));
+  const stalledPlan = CommanderPlanner.planCommander({
+    planInput: { goal: "Fix the failing parser test", feedback: repeated },
+    capabilities,
+  });
+  assert.deepEqual(
+    stalledPlan.stalled.map((item) => item.assignmentId),
+    ["recon"],
+  );
+  assert.equal(stalledPlan.stalled[0]?.sameErrorCount, 3);
+  assert.notInclude(
+    stalledPlan.assignments.map((assignment) => assignment.id),
+    "recon-retry-1",
+  );
+  assert.deepEqual(CommanderPlanner.readyAssignments(stalledPlan, new Set(), 3), []);
+
+  const waitingPlan = CommanderPlanner.planCommander({
+    planInput: {
+      goal: "Fix the failing parser test",
+      feedback: [
+        { assignmentId: "recon", status: "needs_input", summary: "Waiting for the fixture name." },
+      ],
+    },
+    capabilities,
+  });
+  assert.deepEqual(waitingPlan.stalled, []);
+  assert.equal(waitingPlan.budget.executionsUsed, 0);
+});
+
 it("turns feedback into completed assignments and knowledge graph edges", () => {
   const feedback = [
     {

@@ -466,7 +466,7 @@ const failedFeedbackByAssignment = (
   new Map(
     (feedback ?? [])
       .filter((item) =>
-        ["failed", "failure", "blocked", "error"].includes(item.status.toLowerCase()),
+        ["failed", "failure", "blocked", "error", "errored"].includes(item.status.toLowerCase()),
       )
       .map((item) => [item.assignmentId, item]),
   );
@@ -498,12 +498,92 @@ const completedFeedbackByAssignment = (
       .map((item) => [item.assignmentId, item]),
   );
 
+const waitingStatuses = new Set(["blocked", "waiting", "needs_input", "needs-input", "input"]);
+const failedStatuses = new Set(["failed", "failure", "blocked", "error", "errored"]);
+
+const errorSignature = (item: OrchestratorMcpCommanderFeedback) =>
+  [...(item.failures ?? []), item.summary]
+    .join(" ")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .slice(0, 160);
+
+export function commanderBudgetState(
+  planInput: OrchestratorMcpCommanderPlanInput,
+): OrchestratorMcpCommanderPlanResult["budget"] {
+  const budget = {
+    maxDispatches: planInput.budget?.maxDispatches ?? 24,
+    maxExecutions: planInput.budget?.maxExecutions ?? 24,
+    maxWakes: planInput.budget?.maxWakes ?? 24,
+    maxSameError: planInput.budget?.maxSameError ?? 3,
+  };
+  const feedback = planInput.feedback ?? [];
+  const executionsUsed = feedback.filter(
+    (item) => !waitingStatuses.has(item.status.toLowerCase()),
+  ).length;
+  const wakesUsed = feedback.length;
+  const exhausted = executionsUsed >= budget.maxExecutions || wakesUsed >= budget.maxWakes;
+  return {
+    ...budget,
+    executionsUsed,
+    wakesUsed,
+    exhausted,
+    ...(exhausted
+      ? {
+          reason:
+            executionsUsed >= budget.maxExecutions
+              ? `Execution budget exhausted (${executionsUsed}/${budget.maxExecutions}).`
+              : `Wake budget exhausted (${wakesUsed}/${budget.maxWakes}).`,
+        }
+      : {}),
+  };
+}
+
+export function stalledAssignments(
+  planInput: OrchestratorMcpCommanderPlanInput,
+): OrchestratorMcpCommanderPlanResult["stalled"] {
+  const budget = commanderBudgetState(planInput);
+  const byAssignment = new Map<string, Array<OrchestratorMcpCommanderFeedback>>();
+  for (const item of planInput.feedback ?? []) {
+    const items = byAssignment.get(item.assignmentId) ?? [];
+    items.push(item);
+    byAssignment.set(item.assignmentId, items);
+  }
+  const stalled: Array<OrchestratorMcpCommanderPlanResult["stalled"][number]> = [];
+  for (const [assignmentId, items] of byAssignment) {
+    const latest = items[items.length - 1];
+    if (latest === undefined || waitingStatuses.has(latest.status.toLowerCase())) continue;
+    const signature = errorSignature(latest);
+    const sameErrorCount = items.filter(
+      (item) => failedStatuses.has(item.status.toLowerCase()) && errorSignature(item) === signature,
+    ).length;
+    if (sameErrorCount >= budget.maxSameError) {
+      stalled.push({
+        assignmentId,
+        reason: `Same error repeated ${sameErrorCount} times; stopping this node instead of retrying.`,
+        sameErrorCount,
+        waitingForInput: false,
+      });
+    } else if (budget.exhausted && failedStatuses.has(latest.status.toLowerCase())) {
+      stalled.push({
+        assignmentId,
+        reason: budget.reason ?? "Commander budget exhausted.",
+        sameErrorCount,
+        waitingForInput: false,
+      });
+    }
+  }
+  return stalled;
+}
+
 function templatesWithRetries(
   planInput: OrchestratorMcpCommanderPlanInput,
 ): ReadonlyArray<TaskTemplate> {
   const base = classifyGoal(planInput.goal);
   const failed = failedFeedbackByAssignment(planInput.feedback);
   const completed = completedFeedbackByAssignment(planInput.feedback);
+  const stalled = new Set(stalledAssignments(planInput).map((item) => item.assignmentId));
   const retryIdByOriginal = new Map<string, string>();
   const retries: Array<TaskTemplate> = [];
   for (const template of base) {
@@ -531,7 +611,7 @@ function templatesWithRetries(
       continue;
     }
     const feedback = failed.get(template.id);
-    if (feedback === undefined) continue;
+    if (feedback === undefined || stalled.has(template.id)) continue;
     const retryId = `${template.id}-retry-1`;
     retryIdByOriginal.set(template.id, retryId);
     retries.push({
@@ -673,13 +753,20 @@ export function readyAssignments(
   maxParallel: number | undefined,
 ): ReadonlyArray<OrchestratorMcpCommanderAssignment> {
   const limit = Math.min(8, Math.max(1, maxParallel ?? 3));
+  if (plan.budget.exhausted) return [];
   const superseded = new Set(
     plan.assignments.flatMap((assignment) =>
       assignment.supersedes === undefined ? [] : [assignment.supersedes],
     ),
   );
+  const stalled = new Set(plan.stalled.map((item) => item.assignmentId));
   return plan.assignments
-    .filter((assignment) => !completed.has(assignment.id) && !superseded.has(assignment.id))
+    .filter(
+      (assignment) =>
+        !completed.has(assignment.id) &&
+        !superseded.has(assignment.id) &&
+        !stalled.has(assignment.id),
+    )
     .filter((assignment) => assignment.dependsOn.every((dependency) => completed.has(dependency)))
     .slice(0, limit);
 }
@@ -873,7 +960,9 @@ export function planCommander(input: {
         : [
             "Dispatch the ready wave with commander_dispatch or delegate_task.",
             "Collect each result with task_status and feed status, changed files, tests, failures, agent performance, and the returned knowledgeGraph back into commander_plan as priorGraph.",
-            "Failed assignments produce retry assignments; dispatch the retry before dependent work.",
+            "Failed assignments produce retry assignments unless the node is stalled by repeated errors or budget exhaustion.",
           ],
+    budget: commanderBudgetState(input.planInput),
+    stalled: stalledAssignments(input.planInput),
   };
 }

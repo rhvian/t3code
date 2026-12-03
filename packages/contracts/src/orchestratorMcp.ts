@@ -765,6 +765,35 @@ export const OrchestratorMcpCommanderKnowledge = Schema.Struct({
 });
 export type OrchestratorMcpCommanderKnowledge = typeof OrchestratorMcpCommanderKnowledge.Type;
 
+export const OrchestratorMcpCommanderBudget = Schema.Struct({
+  maxDispatches: Schema.optional(PositiveInt),
+  maxExecutions: Schema.optional(PositiveInt),
+  maxWakes: Schema.optional(PositiveInt),
+  maxSameError: Schema.optional(PositiveInt),
+});
+export type OrchestratorMcpCommanderBudget = typeof OrchestratorMcpCommanderBudget.Type;
+
+export const OrchestratorMcpCommanderStalledAssignment = Schema.Struct({
+  assignmentId: Schema.String,
+  reason: Schema.String,
+  sameErrorCount: NonNegativeInt,
+  waitingForInput: Schema.Boolean,
+});
+export type OrchestratorMcpCommanderStalledAssignment =
+  typeof OrchestratorMcpCommanderStalledAssignment.Type;
+
+export const OrchestratorMcpCommanderBudgetState = Schema.Struct({
+  maxDispatches: PositiveInt,
+  maxExecutions: PositiveInt,
+  maxWakes: PositiveInt,
+  maxSameError: PositiveInt,
+  executionsUsed: NonNegativeInt,
+  wakesUsed: NonNegativeInt,
+  exhausted: Schema.Boolean,
+  reason: Schema.optional(Schema.String),
+});
+export type OrchestratorMcpCommanderBudgetState = typeof OrchestratorMcpCommanderBudgetState.Type;
+
 export const OrchestratorMcpCommanderPlanInput = Schema.Struct({
   runId: Schema.optional(Schema.String),
   goal: OrchestratorMcpPrompt,
@@ -790,6 +819,7 @@ export const OrchestratorMcpCommanderPlanInput = Schema.Struct({
     }),
   ),
   agentPerformance: Schema.optional(Schema.Array(OrchestratorMcpCommanderAgentPerformance)),
+  budget: Schema.optional(OrchestratorMcpCommanderBudget),
 });
 export type OrchestratorMcpCommanderPlanInput = typeof OrchestratorMcpCommanderPlanInput.Type;
 
@@ -856,6 +886,8 @@ export const OrchestratorMcpCommanderPlanResult = Schema.Struct({
     edges: Schema.Array(OrchestratorMcpCommanderKnowledgeEdge),
   }),
   nextActions: Schema.Array(Schema.String),
+  budget: OrchestratorMcpCommanderBudgetState,
+  stalled: Schema.Array(OrchestratorMcpCommanderStalledAssignment),
 });
 export type OrchestratorMcpCommanderPlanResult = typeof OrchestratorMcpCommanderPlanResult.Type;
 
@@ -867,6 +899,8 @@ export const OrchestratorMcpCommanderAssignmentState = Schema.Struct({
   taskId: Schema.optional(NodeId),
   childThreadId: Schema.optional(ThreadId),
   summary: Schema.optional(Schema.String),
+  stallReason: Schema.optional(Schema.String),
+  sameErrorCount: Schema.optional(NonNegativeInt),
 });
 export type OrchestratorMcpCommanderAssignmentState =
   typeof OrchestratorMcpCommanderAssignmentState.Type;

@@ -97,6 +97,22 @@ layer("CommanderAssignmentStore", (it) => {
       });
       const needsEvidence = yield* store.listAssignments("run-1");
       assert.equal(needsEvidence[0]?.status, "needs_evidence");
+
+      yield* store.markStalled({
+        runId: "run-1",
+        stalled: [
+          {
+            assignmentId: "recon",
+            reason: "Same error repeated 3 times; stopping this node instead of retrying.",
+            sameErrorCount: 3,
+          },
+        ],
+        now,
+      });
+      const stalled = yield* store.listAssignments("run-1");
+      assert.equal(stalled[0]?.status, "stalled");
+      assert.equal(stalled[0]?.sameErrorCount, 3);
+      assert.include(stalled[0]?.stallReason ?? "", "Same error repeated");
     }),
   );
 });

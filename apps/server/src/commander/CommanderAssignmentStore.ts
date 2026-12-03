@@ -43,6 +43,8 @@ export interface CommanderAssignmentRecord {
   readonly tests: ReadonlyArray<string>;
   readonly evidence: ReadonlyArray<string>;
   readonly failures: ReadonlyArray<string>;
+  readonly stallReason?: string;
+  readonly sameErrorCount: number;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
@@ -70,6 +72,8 @@ const AssignmentDbRow = Schema.Struct({
   tests: Schema.fromJsonString(Schema.Array(Schema.String)),
   evidence: Schema.fromJsonString(Schema.Array(Schema.String)),
   failures: Schema.fromJsonString(Schema.Array(Schema.String)),
+  stallReason: Schema.NullOr(Schema.String),
+  sameErrorCount: Schema.Number,
   createdAt: Schema.String,
   updatedAt: Schema.String,
 });
@@ -97,6 +101,8 @@ const toRecord = (row: typeof AssignmentDbRow.Type): CommanderAssignmentRecord =
   tests: row.tests,
   evidence: row.evidence,
   failures: row.failures,
+  ...(row.stallReason === null ? {} : { stallReason: row.stallReason }),
+  sameErrorCount: row.sameErrorCount,
   createdAt: row.createdAt,
   updatedAt: row.updatedAt,
 });
@@ -180,6 +186,15 @@ export class CommanderAssignmentStore extends Context.Service<
       readonly message: string;
       readonly now: string;
     }) => Effect.Effect<void, CommanderAssignmentStoreError>;
+    readonly markStalled: (input: {
+      readonly runId: string;
+      readonly stalled: ReadonlyArray<{
+        readonly assignmentId: string;
+        readonly reason: string;
+        readonly sameErrorCount: number;
+      }>;
+      readonly now: string;
+    }) => Effect.Effect<void, CommanderAssignmentStoreError>;
   }
 >()("t3/commander/CommanderAssignmentStore") {}
 
@@ -213,6 +228,8 @@ const make = Effect.gen(function* () {
         tests AS "tests",
         evidence AS "evidence",
         failures AS "failures",
+        stall_reason AS "stallReason",
+        same_error_count AS "sameErrorCount",
         created_at AS "createdAt",
         updated_at AS "updatedAt"
       FROM commander_assignments
@@ -293,7 +310,7 @@ const make = Effect.gen(function* () {
                 verification = excluded.verification,
                 report_format = excluded.report_format,
                 status = CASE
-                  WHEN commander_assignments.status IN ('dispatched', 'completed', 'failed', 'blocked')
+                  WHEN commander_assignments.status IN ('dispatched', 'completed', 'failed', 'blocked', 'stalled')
                   THEN commander_assignments.status
                   ELSE 'planned'
                 END,
@@ -312,15 +329,21 @@ const make = Effect.gen(function* () {
             input.feedback,
             (item) =>
               Effect.gen(function* () {
+                const normalized = normalizeStatus(item.status);
+                const nextStatus =
+                  normalized === "completed" && !hasEvidence(item) ? "needs_evidence" : normalized;
+                const clearStall = nextStatus === "completed";
                 yield* sql`
                   UPDATE commander_assignments
                   SET
-                    status = ${normalizeStatus(item.status) === "completed" && !hasEvidence(item) ? "needs_evidence" : normalizeStatus(item.status)},
+                    status = ${nextStatus},
                     summary = ${item.summary},
                     changed_files = ${encodeStringArray(item.changedFiles ?? [])},
                     tests = ${encodeStringArray(item.tests ?? [])},
                     evidence = ${encodeStringArray(item.evidence ?? [])},
                     failures = ${encodeStringArray(item.failures ?? [])},
+                    stall_reason = CASE WHEN ${clearStall ? 1 : 0} = 1 THEN NULL ELSE stall_reason END,
+                    same_error_count = CASE WHEN ${clearStall ? 1 : 0} = 1 THEN 0 ELSE same_error_count END,
                     updated_at = ${input.now}
                   WHERE run_id = ${input.runId} AND assignment_id = ${item.assignmentId}
                 `;
@@ -390,6 +413,37 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError(mapError("recordDispatchFailure")), Effect.asVoid);
       },
     ),
+
+    markStalled: Effect.fn("CommanderAssignmentStore.markStalled")(function (input) {
+      return sql
+        .withTransaction(
+          Effect.forEach(
+            input.stalled,
+            (item) =>
+              Effect.gen(function* () {
+                yield* sql`
+                  UPDATE commander_assignments
+                  SET
+                    status = 'stalled',
+                    summary = ${item.reason},
+                    stall_reason = ${item.reason},
+                    same_error_count = ${item.sameErrorCount},
+                    updated_at = ${input.now}
+                  WHERE run_id = ${input.runId} AND assignment_id = ${item.assignmentId}
+                `;
+                yield* event({
+                  runId: input.runId,
+                  assignmentId: item.assignmentId,
+                  eventType: "stalled",
+                  detail: item.reason,
+                  now: input.now,
+                });
+              }),
+            { discard: true },
+          ),
+        )
+        .pipe(Effect.mapError(mapError("markStalled")), Effect.asVoid);
+    }),
   });
 });
 
