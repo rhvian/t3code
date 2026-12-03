@@ -294,6 +294,25 @@ it("redacts secret-shaped values from plans and knowledge graphs", () => {
   assert.include(serialized, "[redacted]");
 });
 
+it("fails open to rule routing when the tie breaker is broken", () => {
+  const plan = CommanderPlanner.planCommander({
+    planInput: {
+      goal: "Fix the failing parser test",
+      tieBreaker: {
+        providerInstanceId: ProviderInstanceId.make("missing"),
+        model: "missing-model",
+        confidence: 0.99,
+      },
+    },
+    capabilities,
+  });
+  const fix = plan.assignments.find((assignment) => assignment.id === "fix");
+  assert.equal(fix?.agent.driverKind, ProviderDriverKind.make("codex"));
+  const routing = plan.decisionRouting.find((item) => item.assignmentId === "fix");
+  assert.equal(routing?.source, "fallback");
+  assert.notInclude(JSON.stringify(plan.decisionRouting), "Fix the failing parser test");
+});
+
 it("turns feedback into completed assignments and knowledge graph edges", () => {
   const feedback = [
     {

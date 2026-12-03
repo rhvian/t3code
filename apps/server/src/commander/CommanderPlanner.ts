@@ -427,13 +427,29 @@ function scoreCandidate(
   return score + performanceScore(kind, candidate, performance);
 }
 
+const hashText = (text: string) => {
+  let hash = 5381;
+  for (let index = 0; index < text.length; index += 1) {
+    hash = ((hash << 5) + hash + text.charCodeAt(index)) >>> 0;
+  }
+  return hash.toString(36);
+};
+
 function chooseAgent(input: {
   readonly kind: OrchestratorMcpCommanderTaskKind;
   readonly capabilities: OrchestratorMcpCapabilitiesResult;
   readonly performance: OrchestratorMcpCommanderPlanInput["agentPerformance"];
+  readonly tieBreaker: OrchestratorMcpCommanderPlanInput["tieBreaker"];
+  readonly contextHash: string;
   readonly exclude?: { readonly providerInstanceId: string; readonly model: string } | undefined;
 }):
-  | { readonly agent: OrchestratorMcpCommanderAssignment["agent"]; readonly score: number }
+  | {
+      readonly agent: OrchestratorMcpCommanderAssignment["agent"];
+      readonly score: number;
+      readonly margin: number;
+      readonly source: "rules" | "tie_breaker" | "fallback";
+      readonly contextHash: string;
+    }
   | undefined {
   const ranked = candidates(input.capabilities)
     .map((candidate) => ({
@@ -441,23 +457,49 @@ function chooseAgent(input: {
       score: scoreCandidate(input.kind, candidate, input.capabilities, input.performance),
     }))
     .sort((left, right) => right.score - left.score);
-  const chosen =
-    ranked.find(
+  const eligible = ranked.filter(
+    (entry) =>
+      input.exclude === undefined ||
+      entry.candidate.provider.providerInstanceId !== input.exclude.providerInstanceId ||
+      entry.candidate.modelId !== input.exclude.model,
+  );
+  const ruleChoice = eligible[0] ?? ranked[0];
+  if (ruleChoice === undefined) return undefined;
+  const margin = ruleChoice.score - (eligible[1]?.score ?? ruleChoice.score);
+  let chosen = ruleChoice;
+  let source: "rules" | "tie_breaker" | "fallback" = "rules";
+  if (input.tieBreaker !== undefined) {
+    const preferred = eligible.find(
       (entry) =>
-        input.exclude === undefined ||
-        entry.candidate.provider.providerInstanceId !== input.exclude.providerInstanceId ||
-        entry.candidate.modelId !== input.exclude.model,
-    ) ?? ranked[0];
-  if (chosen === undefined) return undefined;
+        (input.tieBreaker?.providerInstanceId === undefined ||
+          entry.candidate.provider.providerInstanceId === input.tieBreaker.providerInstanceId) &&
+        (input.tieBreaker?.model === undefined ||
+          entry.candidate.modelId === input.tieBreaker.model),
+    );
+    if (
+      preferred !== undefined &&
+      (input.tieBreaker.confidence ?? 0) >= 0.6 &&
+      margin <= 10 &&
+      preferred !== ruleChoice
+    ) {
+      chosen = preferred;
+      source = "tie_breaker";
+    } else if (preferred === undefined || (input.tieBreaker.confidence ?? 0) < 0.6) {
+      source = "fallback";
+    }
+  }
   const candidate = chosen.candidate;
   return {
     score: chosen.score,
+    margin,
+    source,
+    contextHash: input.contextHash,
     agent: {
       providerInstanceId: candidate.provider.providerInstanceId,
       driverKind: candidate.provider.driverKind,
       displayName: candidate.provider.displayName,
       model: candidate.modelId,
-      reason: `Score ${chosen.score} for ${input.kind} work from capabilities and recorded agent performance.`,
+      reason: `Score ${chosen.score} for ${input.kind} work from capabilities and recorded agent performance; routing source ${source}, margin ${margin}.`,
     },
   };
 }
@@ -838,6 +880,7 @@ export function planCommander(input: {
   const templates = templatesWithRetries(planInput);
   const failed = failedFeedbackByAssignment(planInput.feedback);
   const agentScores = new Map<string, OrchestratorMcpCommanderPlanResult["agentScores"][number]>();
+  const decisionRouting: Array<OrchestratorMcpCommanderPlanResult["decisionRouting"][number]> = [];
   const assignments = templates.flatMap((template) => {
     const failedFeedback =
       template.supersedes === undefined ? undefined : failed.get(template.supersedes);
@@ -845,6 +888,8 @@ export function planCommander(input: {
       kind: template.kind,
       capabilities: input.capabilities,
       performance: planInput.agentPerformance,
+      tieBreaker: planInput.tieBreaker,
+      contextHash: hashText(`${planInput.goal}\0${template.id}\0${template.kind}`),
       exclude:
         failedFeedback?.providerInstanceId === undefined || failedFeedback.model === undefined
           ? undefined
@@ -858,6 +903,16 @@ export function planCommander(input: {
       kind: template.kind,
       score: chosen.score,
       reason: agent.reason,
+    });
+    decisionRouting.push({
+      assignmentId: template.id,
+      providerInstanceId: agent.providerInstanceId,
+      model: agent.model,
+      score: chosen.score,
+      margin: chosen.margin,
+      source: chosen.source,
+      contextHash: chosen.contextHash,
+      latencyMs: 0,
     });
     return [
       {
@@ -1022,5 +1077,6 @@ export function planCommander(input: {
           ],
     budget: commanderBudgetState(planInput),
     stalled: stalledAssignments(planInput),
+    decisionRouting,
   };
 }

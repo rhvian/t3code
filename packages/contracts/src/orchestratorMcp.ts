@@ -803,6 +803,26 @@ export const OrchestratorMcpCommanderBudgetState = Schema.Struct({
 });
 export type OrchestratorMcpCommanderBudgetState = typeof OrchestratorMcpCommanderBudgetState.Type;
 
+export const OrchestratorMcpCommanderTieBreaker = Schema.Struct({
+  providerInstanceId: Schema.optional(ProviderInstanceId),
+  model: Schema.optional(Schema.String),
+  confidence: Schema.optional(Schema.Number),
+});
+export type OrchestratorMcpCommanderTieBreaker = typeof OrchestratorMcpCommanderTieBreaker.Type;
+
+export const OrchestratorMcpCommanderDecisionChoice = Schema.Struct({
+  assignmentId: Schema.String,
+  providerInstanceId: ProviderInstanceId,
+  model: Schema.String,
+  score: Schema.Number,
+  margin: Schema.Number,
+  source: Schema.Literals(["rules", "tie_breaker", "fallback"]),
+  contextHash: Schema.String,
+  latencyMs: NonNegativeInt,
+});
+export type OrchestratorMcpCommanderDecisionChoice =
+  typeof OrchestratorMcpCommanderDecisionChoice.Type;
+
 export const OrchestratorMcpCommanderPlanInput = Schema.Struct({
   runId: Schema.optional(Schema.String),
   goal: OrchestratorMcpPrompt,
@@ -829,6 +849,7 @@ export const OrchestratorMcpCommanderPlanInput = Schema.Struct({
   ),
   agentPerformance: Schema.optional(Schema.Array(OrchestratorMcpCommanderAgentPerformance)),
   budget: Schema.optional(OrchestratorMcpCommanderBudget),
+  tieBreaker: Schema.optional(OrchestratorMcpCommanderTieBreaker),
 });
 export type OrchestratorMcpCommanderPlanInput = typeof OrchestratorMcpCommanderPlanInput.Type;
 
@@ -897,6 +918,7 @@ export const OrchestratorMcpCommanderPlanResult = Schema.Struct({
   nextActions: Schema.Array(Schema.String),
   budget: OrchestratorMcpCommanderBudgetState,
   stalled: Schema.Array(OrchestratorMcpCommanderStalledAssignment),
+  decisionRouting: Schema.Array(OrchestratorMcpCommanderDecisionChoice),
 });
 export type OrchestratorMcpCommanderPlanResult = typeof OrchestratorMcpCommanderPlanResult.Type;
 
