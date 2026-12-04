@@ -743,6 +743,7 @@ export type OrchestratorMcpCommanderExternalAction =
 
 export const OrchestratorMcpCommanderFeedback = Schema.Struct({
   assignmentId: Schema.String,
+  dispatchId: Schema.optional(Schema.String),
   status: Schema.String,
   summary: Schema.String,
   providerInstanceId: Schema.optional(ProviderInstanceId),
@@ -752,6 +753,7 @@ export const OrchestratorMcpCommanderFeedback = Schema.Struct({
   evidence: Schema.optional(Schema.Array(Schema.String)),
   failures: Schema.optional(Schema.Array(Schema.String)),
   externalActions: Schema.optional(Schema.Array(OrchestratorMcpCommanderExternalAction)),
+  heartbeatAt: Schema.optional(Schema.String),
 });
 export type OrchestratorMcpCommanderFeedback = typeof OrchestratorMcpCommanderFeedback.Type;
 
@@ -939,6 +941,16 @@ export const OrchestratorMcpCommanderPlanInput = Schema.Struct({
     }),
   ),
   agentPerformance: Schema.optional(Schema.Array(OrchestratorMcpCommanderAgentPerformance)),
+  dispatchHeartbeats: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        assignmentId: Schema.String,
+        dispatchId: Schema.String,
+        heartbeatAt: Schema.String,
+        summary: Schema.optional(Schema.String),
+      }),
+    ),
+  ),
   budget: Schema.optional(OrchestratorMcpCommanderBudget),
   tieBreaker: Schema.optional(OrchestratorMcpCommanderTieBreaker),
   contextPack: Schema.optional(OrchestratorMcpCommanderContextPack),
@@ -958,8 +970,18 @@ export const OrchestratorMcpCommanderAgent = Schema.Struct({
 });
 export type OrchestratorMcpCommanderAgent = typeof OrchestratorMcpCommanderAgent.Type;
 
+export const OrchestratorMcpCommanderWorkerContract = Schema.Struct({
+  completion: Schema.String,
+  ask: Schema.String,
+  heartbeat: Schema.String,
+  evidence: Schema.Array(Schema.String),
+});
+export type OrchestratorMcpCommanderWorkerContract =
+  typeof OrchestratorMcpCommanderWorkerContract.Type;
+
 export const OrchestratorMcpCommanderAssignment = Schema.Struct({
   id: Schema.String,
+  dispatchId: Schema.String,
   title: Schema.String,
   kind: OrchestratorMcpCommanderTaskKind,
   role: OrchestratorMcpTaskRole,
@@ -972,6 +994,8 @@ export const OrchestratorMcpCommanderAssignment = Schema.Struct({
   acceptance: Schema.Array(Schema.String),
   verification: Schema.Array(Schema.String),
   reportFormat: Schema.Array(Schema.String),
+  heartbeatIntervalMinutes: PositiveInt,
+  workerContract: OrchestratorMcpCommanderWorkerContract,
 });
 export type OrchestratorMcpCommanderAssignment = typeof OrchestratorMcpCommanderAssignment.Type;
 
@@ -1001,10 +1025,21 @@ export const OrchestratorMcpCommanderAgentScore = Schema.Struct({
 });
 export type OrchestratorMcpCommanderAgentScore = typeof OrchestratorMcpCommanderAgentScore.Type;
 
+export const OrchestratorMcpCommanderDispatch = Schema.Struct({
+  dispatchId: Schema.String,
+  assignmentId: Schema.String,
+  attempt: PositiveInt,
+  status: Schema.Literals(["planned", "active", "settled", "stalled"]),
+  heartbeatIntervalMinutes: PositiveInt,
+  releasePolicy: Schema.Literals(["release_on_completion", "retain_for_debug"]),
+});
+export type OrchestratorMcpCommanderDispatch = typeof OrchestratorMcpCommanderDispatch.Type;
+
 export const OrchestratorMcpCommanderPlanResult = Schema.Struct({
   goal: Schema.String,
   summary: Schema.String,
   assignments: Schema.Array(OrchestratorMcpCommanderAssignment),
+  dispatches: Schema.Array(OrchestratorMcpCommanderDispatch),
   agentScores: Schema.Array(OrchestratorMcpCommanderAgentScore),
   waves: Schema.Array(Schema.Array(Schema.String)),
   knowledgeGraph: Schema.Struct({
@@ -1033,6 +1068,7 @@ export type OrchestratorMcpCommanderPlanResult = typeof OrchestratorMcpCommander
 
 export const OrchestratorMcpCommanderAssignmentState = Schema.Struct({
   assignmentId: Schema.String,
+  dispatchId: Schema.optional(Schema.String),
   status: Schema.String,
   attempt: PositiveInt,
   supersedes: Schema.optional(Schema.String),
@@ -1044,6 +1080,9 @@ export const OrchestratorMcpCommanderAssignmentState = Schema.Struct({
   idempotencyKey: Schema.optional(Schema.String),
   externalActions: Schema.optional(Schema.Array(OrchestratorMcpCommanderExternalAction)),
   approval: Schema.optional(OrchestratorMcpCommanderApprovalState),
+  heartbeatAt: Schema.optional(Schema.String),
+  dispatchStatus: Schema.optional(Schema.String),
+  releaseState: Schema.optional(Schema.String),
 });
 export type OrchestratorMcpCommanderAssignmentState =
   typeof OrchestratorMcpCommanderAssignmentState.Type;
@@ -1056,6 +1095,7 @@ export const OrchestratorMcpCommanderDispatchResult = Schema.Struct({
   dispatched: Schema.Array(
     Schema.Struct({
       assignmentId: Schema.String,
+      dispatchId: Schema.String,
       taskId: NodeId,
       childThreadId: Schema.NullOr(ThreadId),
       status: OrchestratorMcpDelegatedTaskStatus,

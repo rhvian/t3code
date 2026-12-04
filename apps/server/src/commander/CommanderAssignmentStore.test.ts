@@ -13,6 +13,7 @@ const layer = it.layer(
 
 const assignment = {
   id: "recon",
+  dispatchId: "dispatch:run-1:recon:1",
   title: "Reproduce and locate the failure",
   kind: "research" as const,
   role: "research" as const,
@@ -30,6 +31,13 @@ const assignment = {
   acceptance: ["The failure is reproduced."],
   verification: ["Run the reproduction."],
   reportFormat: ["Outcome: completed, blocked, or failed."],
+  heartbeatIntervalMinutes: 5,
+  workerContract: {
+    completion: "Send exactly one completion report for this dispatch.",
+    ask: "Ask the commander when blocked.",
+    heartbeat: "Report heartbeat during long active work.",
+    evidence: ["Changed files or an explicit none."],
+  },
 };
 
 layer("CommanderAssignmentStore", (it) => {
@@ -95,12 +103,45 @@ layer("CommanderAssignmentStore", (it) => {
       assert.equal(dispatched[0]?.childThreadId, "thread-child-1");
       assert.equal(dispatched[0]?.approval?.effectiveLevel, "approval-required");
       assert.equal(dispatched[0]?.approval?.downgraded, true);
+      assert.equal(dispatched[0]?.dispatchId, "dispatch:run-1:recon:1");
+      assert.equal(dispatched[0]?.dispatchStatus, "active");
+      assert.equal(dispatched[0]?.heartbeatAt, now);
+
+      yield* store.recordHeartbeat({
+        runId: "run-1",
+        assignmentId: "recon",
+        dispatchId: "dispatch:run-1:recon:1",
+        heartbeatAt: "2026-12-03T00:05:00.000Z",
+        summary: "Still reproducing.",
+        now: "2026-12-03T00:05:00.000Z",
+      });
+      const heartbeat = yield* store.listAssignments("run-1");
+      assert.equal(heartbeat[0]?.heartbeatAt, "2026-12-03T00:05:00.000Z");
+      assert.equal(heartbeat[0]?.summary, "Still reproducing.");
 
       yield* store.recordFeedback({
         runId: "run-1",
         feedback: [
           {
             assignmentId: "recon",
+            dispatchId: "dispatch:run-1:recon:0",
+            status: "completed",
+            summary: "Old attempt finished late.",
+            evidence: ["stale evidence"],
+          },
+        ],
+        now,
+      });
+      const staleRejected = yield* store.listAssignments("run-1");
+      assert.equal(staleRejected[0]?.status, "dispatched");
+      assert.equal(staleRejected[0]?.summary, "Still reproducing.");
+
+      yield* store.recordFeedback({
+        runId: "run-1",
+        feedback: [
+          {
+            assignmentId: "recon",
+            dispatchId: "dispatch:run-1:recon:1",
             status: "completed",
             summary: "The parser fails on empty input.",
             changedFiles: ["src/parser.ts"],
@@ -118,6 +159,8 @@ layer("CommanderAssignmentStore", (it) => {
         ["The parser fails on empty input."],
       );
       assert.deepEqual(completed[0]?.evidence, ["diff shows parser empty-input guard"]);
+      assert.equal(completed[0]?.dispatchStatus, "settled");
+      assert.equal(completed[0]?.releaseState, "released");
 
       yield* store.recordFeedback({
         runId: "run-1",

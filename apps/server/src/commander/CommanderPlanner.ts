@@ -498,6 +498,43 @@ const hashText = (text: string) => {
   return hash.toString(36);
 };
 
+const dispatchIdFor = (planInput: OrchestratorMcpCommanderPlanInput, template: TaskTemplate) =>
+  `dispatch:${hashText(planInput.runId ?? planInput.goal)}:${template.id}:${template.attempt ?? 1}`;
+
+const heartbeatIntervalMinutesFor = (template: TaskTemplate) =>
+  template.kind === "test" || template.kind === "documentation" ? 10 : 5;
+
+const workerContractFor = (template: TaskTemplate) => ({
+  completion:
+    "Send exactly one completion report for this dispatch. Include outcome, what changed, what was verified, and what remains.",
+  ask: "When blocked by a decision, secret, destructive action, or scope expansion, stop and ask the commander instead of guessing.",
+  heartbeat: `During long active work, report heartbeat at least every ${heartbeatIntervalMinutesFor(template)} minutes with the current step and blocker, if any.`,
+  evidence: [
+    "Changed files or an explicit none.",
+    "Verification commands and results, or why they could not run.",
+    "Concrete evidence for findings: file, test, log, or observed behavior.",
+  ],
+});
+
+const agentSpecificBrief = (
+  template: TaskTemplate,
+  agent: OrchestratorMcpCommanderAssignment["agent"],
+) => {
+  if (template.kind === "implementation" || template.kind === "integration") {
+    return "Implementation brief: make the smallest correct patch, keep scope tight, and prove it with targeted verification.";
+  }
+  if (template.kind === "research" || template.kind === "design") {
+    return "Research brief: separate confirmed evidence from speculation, check the strongest contrary evidence, and name the next concrete action.";
+  }
+  if (template.kind === "review") {
+    return "Review brief: inspect the diff independently, cite file and line evidence for blocking findings, and separate required fixes from optional risk.";
+  }
+  if (template.kind === "test") {
+    return "Test brief: run the narrowest meaningful checks first, report exact commands, and isolate regressions from pre-existing failures.";
+  }
+  return `Agent brief: work as ${agent.driverKind}/${agent.model} on this assignment only and keep the report decision-ready.`;
+};
+
 function chooseAgent(input: {
   readonly kind: OrchestratorMcpCommanderTaskKind;
   readonly capabilities: OrchestratorMcpCapabilitiesResult;
@@ -771,11 +808,16 @@ function buildPrompt(input: {
 }): string {
   const knowledge = (input.planInput.knowledge ?? []).slice(0, 8);
   const feedback = (input.planInput.feedback ?? []).slice(0, 8);
+  const dispatchId = dispatchIdFor(input.planInput, input.template);
+  const contract = workerContractFor(input.template);
   const sections = [
     "You are a delegated coding agent working for a local commander. Work only on this assignment.",
+    `Run: ${input.planInput.runId ?? "planned"}\nAssignment ID: ${input.template.id}\nDispatch ID: ${dispatchId}`,
     `Goal:\n${input.planInput.goal}`,
     `Assignment: ${input.template.title}\n${input.template.objective}`,
     `Assigned agent: ${input.agent.driverKind}/${input.agent.model}. ${input.agent.reason}`,
+    agentSpecificBrief(input.template, input.agent),
+    `Worker contract:\n- Completion: ${contract.completion}\n- Ask: ${contract.ask}\n- Heartbeat: ${contract.heartbeat}\n- Evidence:\n${bulletList(contract.evidence)}`,
   ];
   if (input.planInput.context !== undefined) {
     sections.push(`Context:\n${input.planInput.context}`);
@@ -821,9 +863,19 @@ function buildPrompt(input: {
   if (input.template.supersedes !== undefined) {
     const failed = feedback.find((item) => item.assignmentId === input.template.supersedes);
     if (failed !== undefined) {
+      const covered = [
+        ...(failed.changedFiles ?? []).map((file) => `Changed file already covered: ${file}`),
+        ...(failed.tests ?? []).map((test) => `Test already covered: ${test}`),
+        ...(failed.evidence ?? []).map((item) => `Evidence already covered: ${item}`),
+      ];
       sections.push(
         `Retry context:\nPrevious assignment ${failed.assignmentId} ended as ${failed.status}: ${failed.summary}`,
       );
+      if (covered.length > 0) {
+        sections.push(
+          `Do not redo covered work:\n${bulletList(covered)}\nOnly fill the uncovered scope or fix the named failure.`,
+        );
+      }
     }
   }
   if (input.planInput.playbook !== undefined) {
@@ -1137,6 +1189,7 @@ export function planCommander(input: {
     return [
       {
         id: template.id,
+        dispatchId: dispatchIdFor(planInput, template),
         title: template.title,
         kind: template.kind,
         role: template.role,
@@ -1156,6 +1209,8 @@ export function planCommander(input: {
           ...(planInput.contextPack?.verificationCommands ?? []),
         ],
         reportFormat: [...REPORT_FORMAT],
+        heartbeatIntervalMinutes: heartbeatIntervalMinutesFor(template),
+        workerContract: workerContractFor(template),
       } satisfies OrchestratorMcpCommanderAssignment,
     ];
   });
@@ -1287,6 +1342,17 @@ export function planCommander(input: {
         ? "No provider model is available for commander dispatch."
         : `${assignments.length} assignments in ${waves.length} waves. Dispatch ready assignments, collect feedback, then replan with the updated knowledge graph.`,
     assignments,
+    dispatches: assignments.map((assignment) => ({
+      dispatchId: assignment.dispatchId,
+      assignmentId: assignment.id,
+      attempt: assignment.attempt,
+      status: "planned" as const,
+      heartbeatIntervalMinutes: assignment.heartbeatIntervalMinutes,
+      releasePolicy:
+        assignment.kind === "review"
+          ? ("retain_for_debug" as const)
+          : ("release_on_completion" as const),
+    })),
     agentScores: [...agentScores.values()],
     waves,
     knowledgeGraph: {

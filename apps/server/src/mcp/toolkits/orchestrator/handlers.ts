@@ -44,6 +44,21 @@ const commanderRunId = (
     [input.goal, input.context ?? "", input.constraints ?? "", input.risk ?? ""].join("\0"),
   )}`;
 
+const filterStaleDispatchFeedback = (
+  records: ReadonlyArray<CommanderAssignmentStore.CommanderAssignmentRecord>,
+  feedback: ReadonlyArray<OrchestratorMcpCommanderFeedback> | undefined,
+) => {
+  const dispatchByAssignment = new Map(
+    records.flatMap((record) =>
+      record.dispatchId === undefined ? [] : [[record.assignmentId, record.dispatchId] as const],
+    ),
+  );
+  return (feedback ?? []).filter((item) => {
+    const current = dispatchByAssignment.get(item.assignmentId);
+    return current === undefined || item.dispatchId === undefined || item.dispatchId === current;
+  });
+};
+
 const mergeFeedback = (
   stored: ReadonlyArray<OrchestratorMcpCommanderFeedback>,
   incoming: ReadonlyArray<OrchestratorMcpCommanderFeedback> | undefined,
@@ -103,6 +118,7 @@ const toAssignmentState = (
   record: CommanderAssignmentStore.CommanderAssignmentRecord,
 ): OrchestratorMcpCommanderDispatchResult["assignments"][number] => ({
   assignmentId: record.assignmentId,
+  ...(record.dispatchId === undefined ? {} : { dispatchId: record.dispatchId }),
   status: record.status,
   attempt: record.attempt,
   ...(record.supersedes === undefined ? {} : { supersedes: record.supersedes }),
@@ -116,6 +132,9 @@ const toAssignmentState = (
   ...(record.idempotencyKey === undefined ? {} : { idempotencyKey: record.idempotencyKey }),
   externalActions: [...record.externalActions],
   ...(record.approval === undefined ? {} : { approval: record.approval }),
+  ...(record.heartbeatAt === undefined ? {} : { heartbeatAt: record.heartbeatAt }),
+  dispatchStatus: record.dispatchStatus,
+  releaseState: record.releaseState,
 });
 
 const storeFailure = (error: CommanderAssignmentStore.CommanderAssignmentStoreError) =>
@@ -172,9 +191,12 @@ const handlers = {
           plan,
           assignments: plan.assignments.map((assignment) => ({
             assignmentId: assignment.id,
+            dispatchId: assignment.dispatchId,
             status: completed.has(assignment.id) ? "completed" : "planned",
             attempt: assignment.attempt,
             ...(assignment.supersedes === undefined ? {} : { supersedes: assignment.supersedes }),
+            dispatchStatus: completed.has(assignment.id) ? "settled" : "planned",
+            releaseState: completed.has(assignment.id) ? "released" : "retained",
           })),
           dispatched: [],
           deferred: ready.map((assignment) => assignment.id),
@@ -195,7 +217,7 @@ const handlers = {
       const storedBefore = yield* store.listAssignments(runId).pipe(Effect.mapError(storeFailure));
       const feedback = mergeFeedback(
         CommanderAssignmentStore.feedbackFromRecords(storedBefore),
-        input.feedback,
+        filterStaleDispatchFeedback(storedBefore, input.feedback),
       );
       const planInput: OrchestratorMcpCommanderPlanInput = {
         ...input,
@@ -213,6 +235,41 @@ const handlers = {
       yield* store
         .markStalled({ runId, stalled: plan.stalled, now })
         .pipe(Effect.mapError(storeFailure));
+      for (const heartbeat of input.dispatchHeartbeats ?? []) {
+        yield* store
+          .recordHeartbeat({
+            runId,
+            assignmentId: heartbeat.assignmentId,
+            dispatchId: heartbeat.dispatchId,
+            heartbeatAt: heartbeat.heartbeatAt,
+            ...(heartbeat.summary === undefined ? {} : { summary: heartbeat.summary }),
+            now,
+          })
+          .pipe(Effect.mapError(storeFailure));
+      }
+      const afterHeartbeats = yield* store
+        .listAssignments(runId)
+        .pipe(Effect.mapError(storeFailure));
+      const nowMs = Date.parse(now);
+      const staleHeartbeats = afterHeartbeats.flatMap((record) => {
+        if (record.status !== "dispatched" || record.heartbeatAt === undefined) return [];
+        const heartbeatMs = Date.parse(record.heartbeatAt);
+        if (!Number.isFinite(nowMs) || !Number.isFinite(heartbeatMs)) return [];
+        return nowMs - heartbeatMs > 15 * 60_000
+          ? [
+              {
+                assignmentId: record.assignmentId,
+                reason: "Heartbeat is stale; worker may be stalled or disconnected.",
+                sameErrorCount: record.sameErrorCount,
+              },
+            ]
+          : [];
+      });
+      if (staleHeartbeats.length > 0) {
+        yield* store
+          .markStalled({ runId, stalled: staleHeartbeats, now })
+          .pipe(Effect.mapError(storeFailure));
+      }
       const stored = yield* store.listAssignments(runId).pipe(Effect.mapError(storeFailure));
       const storedById = new Map(stored.map((record) => [record.assignmentId, record]));
       const completed = CommanderPlanner.acceptedAssignmentIds(plan, feedback);
@@ -233,6 +290,7 @@ const handlers = {
         if (existing?.taskId !== undefined && existing.status === "dispatched") {
           dispatchedResults.push({
             assignmentId: assignment.id,
+            dispatchId: assignment.dispatchId,
             taskId: NodeId.make(existing.taskId),
             childThreadId:
               existing.childThreadId === undefined ? null : ThreadId.make(existing.childThreadId),
@@ -268,6 +326,7 @@ const handlers = {
         if (Result.isSuccess(result)) {
           dispatchedResults.push({
             assignmentId: assignment.id,
+            dispatchId: assignment.dispatchId,
             taskId: result.success.taskId,
             childThreadId: result.success.childThreadId,
             status: result.success.status,

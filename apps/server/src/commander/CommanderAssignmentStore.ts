@@ -27,6 +27,7 @@ export class CommanderAssignmentStoreError extends Schema.TaggedError<CommanderA
 export interface CommanderAssignmentRecord {
   readonly runId: string;
   readonly assignmentId: string;
+  readonly dispatchId?: string;
   readonly title: string;
   readonly kind: OrchestratorMcpCommanderTaskKind;
   readonly role: OrchestratorMcpTaskRole;
@@ -52,6 +53,9 @@ export interface CommanderAssignmentRecord {
   readonly idempotencyKey?: string;
   readonly externalActions: ReadonlyArray<OrchestratorMcpCommanderExternalAction>;
   readonly approval?: OrchestratorMcpCommanderApprovalState;
+  readonly heartbeatAt?: string;
+  readonly dispatchStatus: string;
+  readonly releaseState: string;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
@@ -59,6 +63,7 @@ export interface CommanderAssignmentRecord {
 const AssignmentDbRow = Schema.Struct({
   runId: Schema.String,
   assignmentId: Schema.String,
+  dispatchId: Schema.NullOr(Schema.String),
   title: Schema.String,
   kind: Schema.String,
   role: Schema.String,
@@ -84,6 +89,9 @@ const AssignmentDbRow = Schema.Struct({
   idempotencyKey: Schema.NullOr(Schema.String),
   externalActions: Schema.fromJsonString(Schema.Array(Schema.Unknown)),
   approval: Schema.NullOr(Schema.fromJsonString(Schema.Unknown)),
+  heartbeatAt: Schema.NullOr(Schema.String),
+  dispatchStatus: Schema.String,
+  releaseState: Schema.String,
   createdAt: Schema.String,
   updatedAt: Schema.String,
 });
@@ -91,6 +99,7 @@ const AssignmentDbRow = Schema.Struct({
 const toRecord = (row: typeof AssignmentDbRow.Type): CommanderAssignmentRecord => ({
   runId: row.runId,
   assignmentId: row.assignmentId,
+  ...(row.dispatchId === null ? {} : { dispatchId: row.dispatchId }),
   title: row.title,
   kind: row.kind as OrchestratorMcpCommanderTaskKind,
   role: row.role as OrchestratorMcpTaskRole,
@@ -118,6 +127,9 @@ const toRecord = (row: typeof AssignmentDbRow.Type): CommanderAssignmentRecord =
   ...(row.approval === null
     ? {}
     : { approval: row.approval as OrchestratorMcpCommanderApprovalState }),
+  ...(row.heartbeatAt === null ? {} : { heartbeatAt: row.heartbeatAt }),
+  dispatchStatus: row.dispatchStatus,
+  releaseState: row.releaseState,
   createdAt: row.createdAt,
   updatedAt: row.updatedAt,
 });
@@ -149,6 +161,7 @@ export function feedbackFromRecords(
       : [
           {
             assignmentId: record.assignmentId,
+            ...(record.dispatchId === undefined ? {} : { dispatchId: record.dispatchId }),
             status: record.status,
             summary: record.summary,
             providerInstanceId: record.agent.providerInstanceId,
@@ -198,6 +211,14 @@ export class CommanderAssignmentStore extends Context.Service<
       readonly idempotencyKey?: string;
       readonly now: string;
     }) => Effect.Effect<void, CommanderAssignmentStoreError>;
+    readonly recordHeartbeat: (input: {
+      readonly runId: string;
+      readonly assignmentId: string;
+      readonly dispatchId: string;
+      readonly heartbeatAt: string;
+      readonly summary?: string;
+      readonly now: string;
+    }) => Effect.Effect<void, CommanderAssignmentStoreError>;
     readonly findByIdempotencyKey: (input: {
       readonly runId: string;
       readonly idempotencyKey: string;
@@ -236,6 +257,7 @@ const make = Effect.gen(function* () {
       SELECT
         run_id AS "runId",
         assignment_id AS "assignmentId",
+        dispatch_id AS "dispatchId",
         title AS "title",
         kind AS "kind",
         role AS "role",
@@ -261,6 +283,9 @@ const make = Effect.gen(function* () {
         idempotency_key AS "idempotencyKey",
         external_actions AS "externalActions",
         approval AS "approval",
+        heartbeat_at AS "heartbeatAt",
+        dispatch_status AS "dispatchStatus",
+        release_state AS "releaseState",
         created_at AS "createdAt",
         updated_at AS "updatedAt"
       FROM commander_assignments
@@ -315,19 +340,20 @@ const make = Effect.gen(function* () {
             input.assignments,
             (assignment) => sql`
               INSERT INTO commander_assignments (
-                run_id, assignment_id, title, kind, role, attempt, supersedes, depends_on,
+                run_id, assignment_id, dispatch_id, title, kind, role, attempt, supersedes, depends_on,
                 agent, isolation, prompt, acceptance, verification, report_format, status,
-                changed_files, tests, evidence, failures, approval, created_at, updated_at
+                changed_files, tests, evidence, failures, approval, dispatch_status, release_state, created_at, updated_at
               )
               VALUES (
-                ${input.runId}, ${assignment.id}, ${redactCommanderText(assignment.title)}, ${assignment.kind},
+                ${input.runId}, ${assignment.id}, ${assignment.dispatchId}, ${redactCommanderText(assignment.title)}, ${assignment.kind},
                 ${assignment.role}, ${assignment.attempt}, ${assignment.supersedes ?? null},
                 ${encodeStringArray(assignment.dependsOn)}, ${encodeUnknown(assignment.agent)},
                 ${assignment.isolation}, ${redactCommanderText(assignment.prompt)}, ${encodeStringArray(redactCommanderStrings(assignment.acceptance))},
                 ${encodeStringArray(redactCommanderStrings(assignment.verification))}, ${encodeStringArray(redactCommanderStrings(assignment.reportFormat))},
-                'planned', '[]', '[]', '[]', '[]', ${input.approval === undefined ? null : encodeUnknown(input.approval)}, ${input.now}, ${input.now}
+                'planned', '[]', '[]', '[]', '[]', ${input.approval === undefined ? null : encodeUnknown(input.approval)}, 'planned', 'retained', ${input.now}, ${input.now}
               )
               ON CONFLICT (run_id, assignment_id) DO UPDATE SET
+                dispatch_id = excluded.dispatch_id,
                 title = excluded.title,
                 kind = excluded.kind,
                 role = excluded.role,
@@ -341,8 +367,18 @@ const make = Effect.gen(function* () {
                 verification = excluded.verification,
                 report_format = excluded.report_format,
                 approval = excluded.approval,
+                dispatch_status = CASE
+                  WHEN commander_assignments.dispatch_id = excluded.dispatch_id
+                  THEN commander_assignments.dispatch_status
+                  ELSE 'planned'
+                END,
+                heartbeat_at = CASE
+                  WHEN commander_assignments.dispatch_id = excluded.dispatch_id
+                  THEN commander_assignments.heartbeat_at
+                  ELSE NULL
+                END,
                 status = CASE
-                  WHEN commander_assignments.status IN ('dispatched', 'completed', 'failed', 'blocked', 'stalled')
+                  WHEN commander_assignments.dispatch_id = excluded.dispatch_id AND commander_assignments.status IN ('dispatched', 'completed', 'failed', 'blocked', 'stalled')
                   THEN commander_assignments.status
                   ELSE 'planned'
                 END,
@@ -361,6 +397,44 @@ const make = Effect.gen(function* () {
             input.feedback,
             (item) =>
               Effect.gen(function* () {
+                const rows = yield* listRows({ runId: input.runId });
+                const record = rows
+                  .map(toRecord)
+                  .find((candidate) => candidate.assignmentId === item.assignmentId);
+                if (
+                  item.dispatchId !== undefined &&
+                  record?.dispatchId !== undefined &&
+                  item.dispatchId !== record.dispatchId
+                ) {
+                  yield* event({
+                    runId: input.runId,
+                    assignmentId: item.assignmentId,
+                    eventType: "rejected_stale_dispatch",
+                    detail: `${item.dispatchId} != ${record.dispatchId}`,
+                    now: input.now,
+                  });
+                  return;
+                }
+                if (item.status.toLowerCase() === "heartbeat") {
+                  yield* sql`
+                    UPDATE commander_assignments
+                    SET
+                      status = CASE WHEN status = 'planned' THEN 'dispatched' ELSE status END,
+                      summary = ${redactCommanderText(item.summary)},
+                      heartbeat_at = ${item.heartbeatAt ?? input.now},
+                      dispatch_status = 'active',
+                      updated_at = ${input.now}
+                    WHERE run_id = ${input.runId} AND assignment_id = ${item.assignmentId}
+                  `;
+                  yield* event({
+                    runId: input.runId,
+                    assignmentId: item.assignmentId,
+                    eventType: "heartbeat",
+                    detail: item.summary,
+                    now: input.now,
+                  });
+                  return;
+                }
                 const normalized = normalizeStatus(item.status);
                 const nextStatus =
                   normalized === "completed" && !hasEvidence(item) ? "needs_evidence" : normalized;
@@ -377,6 +451,8 @@ const make = Effect.gen(function* () {
                     external_actions = ${encodeUnknown((item.externalActions ?? []).map((action) => ({ ...action, ...(action.receipt === undefined ? {} : { receipt: redactCommanderText(action.receipt) }) })))},
                     stall_reason = CASE WHEN ${clearStall ? 1 : 0} = 1 THEN NULL ELSE stall_reason END,
                     same_error_count = CASE WHEN ${clearStall ? 1 : 0} = 1 THEN 0 ELSE same_error_count END,
+                    dispatch_status = 'settled',
+                    release_state = CASE WHEN ${nextStatus} = 'completed' THEN 'released' ELSE 'retained' END,
                     updated_at = ${input.now}
                   WHERE run_id = ${input.runId} AND assignment_id = ${item.assignmentId}
                 `;
@@ -406,6 +482,9 @@ const make = Effect.gen(function* () {
                 child_thread_id = ${input.childThreadId},
                 idempotency_key = ${input.idempotencyKey ?? null},
                 summary = ${input.status},
+                heartbeat_at = ${input.now},
+                dispatch_status = 'active',
+                release_state = 'retained',
                 updated_at = ${input.now}
               WHERE run_id = ${input.runId} AND assignment_id = ${input.assignmentId}
             `;
@@ -419,6 +498,46 @@ const make = Effect.gen(function* () {
           }),
         )
         .pipe(Effect.mapError(mapError("recordDispatch")), Effect.asVoid);
+    }),
+
+    recordHeartbeat: Effect.fn("CommanderAssignmentStore.recordHeartbeat")(function (input) {
+      return sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const rows = yield* listRows({ runId: input.runId });
+            const record = rows
+              .map(toRecord)
+              .find((candidate) => candidate.assignmentId === input.assignmentId);
+            if (record?.dispatchId !== undefined && record.dispatchId !== input.dispatchId) {
+              yield* event({
+                runId: input.runId,
+                assignmentId: input.assignmentId,
+                eventType: "rejected_stale_dispatch",
+                detail: `${input.dispatchId} != ${record.dispatchId}`,
+                now: input.now,
+              });
+              return;
+            }
+            yield* sql`
+              UPDATE commander_assignments
+              SET
+                status = CASE WHEN status = 'planned' THEN 'dispatched' ELSE status END,
+                summary = ${input.summary === undefined ? "heartbeat" : redactCommanderText(input.summary)},
+                heartbeat_at = ${input.heartbeatAt},
+                dispatch_status = 'active',
+                updated_at = ${input.now}
+              WHERE run_id = ${input.runId} AND assignment_id = ${input.assignmentId}
+            `;
+            yield* event({
+              runId: input.runId,
+              assignmentId: input.assignmentId,
+              eventType: "heartbeat",
+              detail: input.summary ?? input.heartbeatAt,
+              now: input.now,
+            });
+          }),
+        )
+        .pipe(Effect.mapError(mapError("recordHeartbeat")), Effect.asVoid);
     }),
 
     findByIdempotencyKey: Effect.fn("CommanderAssignmentStore.findByIdempotencyKey")(
@@ -502,6 +621,8 @@ const make = Effect.gen(function* () {
                     summary = ${item.reason},
                     stall_reason = ${item.reason},
                     same_error_count = ${item.sameErrorCount},
+                    dispatch_status = 'stalled',
+                    release_state = 'retained',
                     updated_at = ${input.now}
                   WHERE run_id = ${input.runId} AND assignment_id = ${item.assignmentId}
                 `;

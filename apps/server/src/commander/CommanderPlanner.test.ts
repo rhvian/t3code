@@ -98,11 +98,17 @@ it("builds assignment prompts with acceptance, verification, and report format",
   });
 
   const prompt = plan.assignments[0]?.prompt ?? "";
+  assert.include(prompt, "Assignment ID:");
+  assert.include(prompt, "Dispatch ID: dispatch:");
+  assert.include(prompt, "Worker contract:");
+  assert.include(prompt, "Heartbeat:");
   assert.include(prompt, "Acceptance criteria:");
   assert.include(prompt, "Verification:");
   assert.include(prompt, "Report format:");
   assert.include(prompt, "delegate_task");
   assert.include(prompt, "Do not add cloud services.");
+  assert.equal(plan.dispatches[0]?.assignmentId, plan.assignments[0]?.id);
+  assert.equal(plan.dispatches[0]?.dispatchId, plan.assignments[0]?.dispatchId);
 });
 
 it("uses agent performance when matching work", () => {
@@ -175,6 +181,8 @@ it("creates a retry assignment after failed feedback and merges the prior graph"
     plan.knowledgeGraph.nodes.map((node) => node.id),
     "module:parser",
   );
+  assert.include(retry?.prompt ?? "", "Do not redo covered work:");
+  assert.include(retry?.prompt ?? "", "Changed file already covered: src/parser.ts");
   assert.include(
     plan.knowledgeGraph.edges.map((edge) => `${edge.from}->${edge.to}:${edge.kind}`),
     "assignment:recon->file:src/parser.ts:changed",
