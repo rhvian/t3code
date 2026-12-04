@@ -757,6 +757,9 @@ export const OrchestratorMcpCommanderFeedback = Schema.Struct({
 });
 export type OrchestratorMcpCommanderFeedback = typeof OrchestratorMcpCommanderFeedback.Type;
 
+export const OrchestratorMcpCommanderEffort = Schema.Literals(["low", "medium", "high", "max"]);
+export type OrchestratorMcpCommanderEffort = typeof OrchestratorMcpCommanderEffort.Type;
+
 export const OrchestratorMcpCommanderAgentPerformance = Schema.Struct({
   providerInstanceId: ProviderInstanceId,
   model: Schema.String,
@@ -764,6 +767,9 @@ export const OrchestratorMcpCommanderAgentPerformance = Schema.Struct({
   successes: NonNegativeInt,
   failures: NonNegativeInt,
   lastOutcome: Schema.optional(Schema.String),
+  scopeTags: Schema.optional(Schema.Array(Schema.String)),
+  failureReasons: Schema.optional(Schema.Array(Schema.String)),
+  effort: Schema.optional(OrchestratorMcpCommanderEffort),
 });
 export type OrchestratorMcpCommanderAgentPerformance =
   typeof OrchestratorMcpCommanderAgentPerformance.Type;
@@ -846,6 +852,11 @@ export const OrchestratorMcpCommanderAgentProfile = Schema.Struct({
   unavailableReason: Schema.optional(Schema.String),
   cost: Schema.optional(Schema.Number),
   latencyMs: Schema.optional(NonNegativeInt),
+  supportedEfforts: Schema.optional(Schema.Array(OrchestratorMcpCommanderEffort)),
+  load: Schema.optional(Schema.Number),
+  queueDepth: Schema.optional(NonNegativeInt),
+  quotaRemaining: Schema.optional(Schema.Number),
+  scopes: Schema.optional(Schema.Array(Schema.String)),
 });
 export type OrchestratorMcpCommanderAgentProfile = typeof OrchestratorMcpCommanderAgentProfile.Type;
 
@@ -859,6 +870,11 @@ export const OrchestratorMcpCommanderAgentRosterEntry = Schema.Struct({
   unavailableReason: Schema.optional(Schema.String),
   cost: Schema.optional(Schema.Number),
   latencyMs: Schema.optional(NonNegativeInt),
+  supportedEfforts: Schema.Array(OrchestratorMcpCommanderEffort),
+  load: Schema.optional(Schema.Number),
+  queueDepth: Schema.optional(NonNegativeInt),
+  quotaRemaining: Schema.optional(Schema.Number),
+  scopes: Schema.Array(Schema.String),
   successes: NonNegativeInt,
   failures: NonNegativeInt,
   lastOutcome: Schema.optional(Schema.String),
@@ -967,6 +983,10 @@ export const OrchestratorMcpCommanderAgent = Schema.Struct({
   displayName: Schema.NullOr(Schema.String),
   model: Schema.String,
   reason: Schema.String,
+  requestedEffort: OrchestratorMcpCommanderEffort,
+  effectiveEffort: OrchestratorMcpCommanderEffort,
+  effortDowngraded: Schema.Boolean,
+  options: Schema.optional(Schema.Array(ProviderOptionSelection)),
 });
 export type OrchestratorMcpCommanderAgent = typeof OrchestratorMcpCommanderAgent.Type;
 

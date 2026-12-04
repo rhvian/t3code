@@ -24,6 +24,8 @@ interface TaskTemplate {
   readonly verification: ReadonlyArray<string>;
 }
 
+type CommanderEffort = "low" | "medium" | "high" | "max";
+
 interface AgentCandidate {
   readonly provider: OrchestratorMcpProviderCapability;
   readonly modelId: string;
@@ -34,7 +36,50 @@ interface AgentCandidate {
   readonly unavailableReason?: string;
   readonly cost?: number;
   readonly latencyMs?: number;
+  readonly supportedEfforts: ReadonlyArray<CommanderEffort>;
+  readonly effortOptionId?: string;
+  readonly load?: number;
+  readonly queueDepth?: number;
+  readonly quotaRemaining?: number;
+  readonly scopes: ReadonlyArray<string>;
 }
+
+const EFFORT_ORDER: ReadonlyArray<CommanderEffort> = ["low", "medium", "high", "max"];
+
+const isCommanderEffort = (value: unknown): value is CommanderEffort =>
+  typeof value === "string" && EFFORT_ORDER.includes(value as CommanderEffort);
+
+const requestedEffortFor = (
+  kind: OrchestratorMcpCommanderTaskKind,
+  risk: OrchestratorMcpCommanderPlanInput["risk"],
+): CommanderEffort => {
+  if (kind === "research" || kind === "design" || kind === "review") {
+    return risk === "high" ? "max" : "high";
+  }
+  if (kind === "implementation" || kind === "integration") {
+    return risk === "high" ? "high" : "medium";
+  }
+  if (kind === "test") return risk === "high" ? "medium" : "low";
+  return risk === "high" ? "medium" : "low";
+};
+
+const effectiveEffortFor = (candidate: AgentCandidate, requested: CommanderEffort) => {
+  if (candidate.supportedEfforts.length === 0) {
+    return { effective: requested, downgraded: false, declared: false };
+  }
+  if (candidate.supportedEfforts.includes(requested)) {
+    return { effective: requested, downgraded: false, declared: true };
+  }
+  const requestedIndex = EFFORT_ORDER.indexOf(requested);
+  const lower = [...candidate.supportedEfforts]
+    .filter((effort) => EFFORT_ORDER.indexOf(effort) <= requestedIndex)
+    .sort((left, right) => EFFORT_ORDER.indexOf(right) - EFFORT_ORDER.indexOf(left))[0];
+  return {
+    effective: lower ?? candidate.supportedEfforts[0] ?? requested,
+    downgraded: true,
+    declared: true,
+  };
+};
 
 const REPORT_FORMAT = [
   "Outcome: completed, blocked, or failed.",
@@ -361,6 +406,13 @@ function candidates(
           (item.model === undefined || item.model === model.id),
       );
       const available = provider.canRunChildTask && profile?.available !== false;
+      const effortOption = (model.options ?? []).find(
+        (option) =>
+          /effort|reasoning|thinking/i.test(option.id) ||
+          option.values.some((value) => isCommanderEffort(value)),
+      );
+      const modelEfforts = (effortOption?.values ?? []).filter(isCommanderEffort);
+      const supportedEfforts = [...(profile?.supportedEfforts ?? modelEfforts)];
       return {
         provider,
         modelId: model.id,
@@ -379,6 +431,14 @@ function candidates(
             }),
         ...(profile?.cost === undefined ? {} : { cost: profile.cost }),
         ...(profile?.latencyMs === undefined ? {} : { latencyMs: profile.latencyMs }),
+        supportedEfforts,
+        ...(effortOption === undefined ? {} : { effortOptionId: effortOption.id }),
+        ...(profile?.load === undefined ? {} : { load: profile.load }),
+        ...(profile?.queueDepth === undefined ? {} : { queueDepth: profile.queueDepth }),
+        ...(profile?.quotaRemaining === undefined
+          ? {}
+          : { quotaRemaining: profile.quotaRemaining }),
+        scopes: [...(profile?.scopes ?? [])],
       } satisfies AgentCandidate;
     }),
   );
@@ -406,6 +466,13 @@ function agentRoster(
         : { unavailableReason: candidate.unavailableReason }),
       ...(candidate.cost === undefined ? {} : { cost: candidate.cost }),
       ...(candidate.latencyMs === undefined ? {} : { latencyMs: candidate.latencyMs }),
+      supportedEfforts: [...candidate.supportedEfforts],
+      ...(candidate.load === undefined ? {} : { load: candidate.load }),
+      ...(candidate.queueDepth === undefined ? {} : { queueDepth: candidate.queueDepth }),
+      ...(candidate.quotaRemaining === undefined
+        ? {}
+        : { quotaRemaining: candidate.quotaRemaining }),
+      scopes: [...candidate.scopes],
       successes: performance.reduce((sum, item) => sum + item.successes, 0),
       failures: performance.reduce((sum, item) => sum + item.failures, 0),
       ...(performance.find((item) => item.lastOutcome !== undefined)?.lastOutcome === undefined
@@ -421,6 +488,7 @@ function performanceScore(
   kind: OrchestratorMcpCommanderTaskKind,
   candidate: AgentCandidate,
   performance: OrchestratorMcpCommanderPlanInput["agentPerformance"],
+  scopeTerms: ReadonlyArray<string>,
 ): number {
   let score = 0;
   for (const entry of performance ?? []) {
@@ -431,6 +499,9 @@ function performanceScore(
     if (total > 0) score += Math.round((entry.successes / total) * 24);
     score += Math.min(entry.successes, 5) * 2;
     score -= Math.min(entry.failures, 5) * 4;
+    const entryScopes = (entry.scopeTags ?? []).map((tag) => tag.toLowerCase());
+    if (entryScopes.some((tag) => scopeTerms.includes(tag))) score += 10;
+    if ((entry.failureReasons?.length ?? 0) > 0 && entry.failures > entry.successes) score -= 6;
     if (
       entry.lastOutcome !== undefined &&
       ["failed", "failure", "blocked", "error"].includes(entry.lastOutcome.toLowerCase())
@@ -446,6 +517,8 @@ function scoreCandidate(
   candidate: AgentCandidate,
   capabilities: OrchestratorMcpCapabilitiesResult,
   performance: OrchestratorMcpCommanderPlanInput["agentPerformance"],
+  scopeTerms: ReadonlyArray<string>,
+  risk: OrchestratorMcpCommanderPlanInput["risk"],
 ): number {
   const text =
     `${candidate.provider.driverKind} ${candidate.provider.displayName ?? ""} ${candidate.modelId} ${candidate.modelLabel ?? ""}`.toLowerCase();
@@ -454,13 +527,13 @@ function scoreCandidate(
     capabilities.inheritedProviderInstanceId === candidate.provider.providerInstanceId &&
     capabilities.inheritedModel === candidate.modelId
   ) {
-    score += 8;
+    score += 4;
   }
   const add = (terms: ReadonlyArray<string>, points: number) => {
     if (includesAny(text, terms)) score += points;
   };
   if (kind === "research" || kind === "design" || kind === "review") {
-    add(["opus"], 30);
+    add(["opus"], 36);
     add(["gpt-5", "gpt5"], 24);
     add(["sonnet"], 22);
     add(["max", "pro"], 16);
@@ -484,10 +557,33 @@ function scoreCandidate(
     add(["haiku", "mini", "flash", "lite"], 8);
     add(["claude", "codex"], 6);
   }
-  if (candidate.capabilities.some((tag) => tag.toLowerCase() === kind)) score += 20;
+  const tags = candidate.capabilities.map((tag) => tag.toLowerCase());
+  if (tags.includes(kind)) score += 24;
+  const relatedTags: Record<OrchestratorMcpCommanderTaskKind, ReadonlyArray<string>> = {
+    research: ["reasoning", "debugging", "analysis"],
+    design: ["reasoning", "architecture", "planning"],
+    implementation: ["coding", "debugging", "patch"],
+    test: ["testing", "verification", "debugging"],
+    review: ["review", "reasoning", "testing"],
+    integration: ["coding", "integration", "testing"],
+    documentation: ["writing", "documentation"],
+    general: ["general", "coding"],
+  };
+  if (relatedTags[kind].some((tag) => tags.includes(tag))) score += 12;
+  const scopeMatches = candidate.scopes.filter((scope) =>
+    scopeTerms.includes(scope.toLowerCase()),
+  ).length;
+  score += Math.min(20, scopeMatches * 10);
+  const requestedEffort = requestedEffortFor(kind, risk);
+  const effort = effectiveEffortFor(candidate, requestedEffort);
+  if (effort.declared && !effort.downgraded) score += 4;
+  if (effort.downgraded) score -= 8;
+  if (candidate.load !== undefined) score -= Math.min(20, Math.max(0, candidate.load / 5));
+  if (candidate.queueDepth !== undefined) score -= Math.min(15, candidate.queueDepth * 3);
+  if (candidate.quotaRemaining !== undefined && candidate.quotaRemaining < 10) score -= 12;
   if (candidate.cost !== undefined) score -= Math.min(10, Math.max(0, candidate.cost));
   if (candidate.latencyMs !== undefined) score -= Math.min(10, candidate.latencyMs / 1000);
-  return score + performanceScore(kind, candidate, performance);
+  return score + performanceScore(kind, candidate, performance, scopeTerms);
 }
 
 const hashText = (text: string) => {
@@ -542,6 +638,8 @@ function chooseAgent(input: {
   readonly profiles: OrchestratorMcpCommanderPlanInput["agentProfiles"];
   readonly tieBreaker: OrchestratorMcpCommanderPlanInput["tieBreaker"];
   readonly contextHash: string;
+  readonly scopeTerms: ReadonlyArray<string>;
+  readonly risk: OrchestratorMcpCommanderPlanInput["risk"];
   readonly exclude?: { readonly providerInstanceId: string; readonly model: string } | undefined;
 }):
   | {
@@ -556,7 +654,14 @@ function chooseAgent(input: {
     .filter((candidate) => candidate.available && !candidate.disabledKinds.includes(input.kind))
     .map((candidate) => ({
       candidate,
-      score: scoreCandidate(input.kind, candidate, input.capabilities, input.performance),
+      score: scoreCandidate(
+        input.kind,
+        candidate,
+        input.capabilities,
+        input.performance,
+        input.scopeTerms,
+        input.risk,
+      ),
     }))
     .sort((left, right) => right.score - left.score);
   const eligible = ranked.filter(
@@ -591,6 +696,12 @@ function chooseAgent(input: {
     }
   }
   const candidate = chosen.candidate;
+  const requestedEffort = requestedEffortFor(input.kind, input.risk);
+  const effort = effectiveEffortFor(candidate, requestedEffort);
+  const loadNote =
+    candidate.load === undefined && candidate.queueDepth === undefined
+      ? "load not declared"
+      : `load ${candidate.load ?? "unknown"}, queue ${candidate.queueDepth ?? 0}`;
   return {
     score: chosen.score,
     margin,
@@ -601,7 +712,13 @@ function chooseAgent(input: {
       driverKind: candidate.provider.driverKind,
       displayName: candidate.provider.displayName,
       model: candidate.modelId,
-      reason: `Score ${chosen.score} for ${input.kind} work from capabilities and recorded agent performance; routing source ${source}, margin ${margin}.`,
+      reason: `Score ${chosen.score} for ${input.kind} work from capability tags, scope match, ${loadNote}, effort ${requestedEffort}->${effort.effective}${effort.downgraded ? " (host downgrade)" : ""}, and recorded agent performance; routing source ${source}, margin ${margin}.`,
+      requestedEffort,
+      effectiveEffort: effort.effective,
+      effortDowngraded: effort.downgraded,
+      ...(candidate.effortOptionId === undefined
+        ? {}
+        : { options: [{ id: candidate.effortOptionId, value: effort.effective }] }),
     },
   };
 }
@@ -1093,9 +1210,15 @@ function sanitizePlanInput(
     agentProfiles: (planInput.agentProfiles ?? []).map((profile) => ({
       ...profile,
       capabilities: [...redactCommanderStrings(profile.capabilities)],
+      scopes: [...redactCommanderStrings(profile.scopes)],
       ...(profile.unavailableReason === undefined
         ? {}
         : { unavailableReason: redactCommanderText(profile.unavailableReason) }),
+    })),
+    agentPerformance: (planInput.agentPerformance ?? []).map((entry) => ({
+      ...entry,
+      scopeTags: [...redactCommanderStrings(entry.scopeTags)],
+      failureReasons: [...redactCommanderStrings(entry.failureReasons)],
     })),
     knowledge: (planInput.knowledge ?? []).map((item) => ({
       ...item,
@@ -1155,6 +1278,14 @@ export function planCommander(input: {
   const assignments = templates.flatMap((template) => {
     const failedFeedback =
       template.supersedes === undefined ? undefined : failed.get(template.supersedes);
+    const scopeTerms = [
+      ...`${planInput.goal} ${planInput.context ?? ""}`.toLowerCase().split(/[^a-z0-9_-]+/),
+      ...(planInput.contextPack?.allowedScope ?? []).map((scope) => scope.toLowerCase()),
+      ...(planInput.knowledge ?? []).flatMap((item) => [
+        item.id.toLowerCase(),
+        item.label.toLowerCase(),
+      ]),
+    ].filter((term) => term.length > 0);
     const chosen = chooseAgent({
       kind: template.kind,
       capabilities: input.capabilities,
@@ -1162,6 +1293,8 @@ export function planCommander(input: {
       profiles: planInput.agentProfiles,
       tieBreaker: planInput.tieBreaker,
       contextHash: hashText(`${planInput.goal}\0${template.id}\0${template.kind}`),
+      scopeTerms,
+      risk: planInput.risk,
       exclude:
         failedFeedback?.providerInstanceId === undefined || failedFeedback.model === undefined
           ? undefined

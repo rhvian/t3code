@@ -32,7 +32,15 @@ const capabilities: OrchestratorMcpCapabilitiesResult = {
       providerInstanceId: ProviderInstanceId.make("codex"),
       driverKind: ProviderDriverKind.make("codex"),
       displayName: "Codex",
-      models: [{ id: "gpt-5", label: "GPT-5" }],
+      models: [
+        {
+          id: "gpt-5",
+          label: "GPT-5",
+          options: [
+            { id: "reasoningEffort", values: ["low", "medium", "high", "max"], default: "medium" },
+          ],
+        },
+      ],
       canRunChildTask: true,
       canRunCrossProviderChildTask: true,
       constraints: [],
@@ -143,6 +151,60 @@ it("uses agent performance when matching work", () => {
     plan.agentScores.map((score) => `${score.kind}:${score.model}`),
     "implementation:sonnet",
   );
+});
+
+it("selects effort and avoids overloaded agents", () => {
+  const plan = CommanderPlanner.planCommander({
+    planInput: {
+      goal: "Fix the failing parser test",
+      risk: "high",
+      agentProfiles: [
+        {
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          model: "gpt-5",
+          capabilities: ["implementation"],
+          supportedEfforts: ["low"],
+          load: 100,
+          queueDepth: 10,
+          quotaRemaining: 0,
+        },
+        {
+          providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+          model: "sonnet",
+          capabilities: ["implementation", "debugging"],
+          supportedEfforts: ["low", "medium", "high"],
+          scopes: ["parser"],
+          load: 5,
+          queueDepth: 0,
+        },
+      ],
+    },
+    capabilities,
+  });
+
+  const fix = plan.assignments.find((assignment) => assignment.id === "fix");
+  assert.equal(fix?.agent.model, "sonnet");
+  assert.equal(fix?.agent.requestedEffort, "high");
+  assert.equal(fix?.agent.effectiveEffort, "high");
+  assert.equal(fix?.agent.effortDowngraded, false);
+  assert.include(fix?.agent.reason ?? "", "effort high->high");
+
+  const codexPlan = CommanderPlanner.planCommander({
+    planInput: {
+      goal: "Fix the failing parser test",
+      risk: "high",
+      agentProfiles: [
+        {
+          providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+          available: false,
+          unavailableReason: "Claude is offline.",
+        },
+      ],
+    },
+    capabilities,
+  });
+  const codexFix = codexPlan.assignments.find((assignment) => assignment.id === "fix");
+  assert.deepEqual(codexFix?.agent.options, [{ id: "reasoningEffort", value: "high" }]);
 });
 
 it("creates a retry assignment after failed feedback and merges the prior graph", () => {

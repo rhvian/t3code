@@ -93,6 +93,8 @@ const derivePerformance = (
       successes: number;
       failures: number;
       lastOutcome: string;
+      scopeTags: Array<string>;
+      failureReasons: Array<string>;
     }
   >();
   for (const record of records) {
@@ -105,10 +107,17 @@ const derivePerformance = (
       successes: 0,
       failures: 0,
       lastOutcome: record.status,
+      scopeTags: [],
+      failureReasons: [],
     };
     if (record.status === "completed") current.successes += 1;
     if (record.status === "failed") current.failures += 1;
     current.lastOutcome = record.status;
+    current.scopeTags.push(
+      record.kind,
+      ...record.changedFiles.map((file) => file.split("/").slice(0, -1).join("/") || file),
+    );
+    current.failureReasons.push(...record.failures);
     byAgent.set(key, current);
   }
   return [...byAgent.values()];
@@ -314,6 +323,9 @@ const handlers = {
             target: {
               providerInstanceId: assignment.agent.providerInstanceId,
               model: assignment.agent.model,
+              ...(assignment.agent.options === undefined
+                ? {}
+                : { options: [...assignment.agent.options] }),
             },
             title: assignment.title,
             role: assignment.role,
