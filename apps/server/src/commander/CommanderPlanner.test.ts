@@ -501,6 +501,57 @@ it("rejects playbooks with secret-shaped content and pauses imported routines", 
   assert.deepEqual(accepted.playbookImport.scriptsDisabled, ["setup.sh"]);
 });
 
+it("creates decision gates, inbox items, and diff feedback assignments", () => {
+  const blocked = CommanderPlanner.planCommander({
+    planInput: {
+      goal: "Fix the failing parser test",
+      feedback: [
+        {
+          assignmentId: "recon",
+          status: "needs_decision",
+          summary: "Choose whether to keep the legacy parser fixture.",
+        },
+      ],
+    },
+    capabilities,
+  });
+  assert.equal(blocked.decisionGates[0]?.status, "open");
+  assert.equal(blocked.inbox[0]?.status, "needs_decision");
+  assert.deepEqual(CommanderPlanner.readyAssignments(blocked, new Set(), 3), []);
+
+  const resolved = CommanderPlanner.planCommander({
+    planInput: {
+      goal: "Fix the failing parser test",
+      feedback: [
+        {
+          assignmentId: "recon",
+          status: "needs_decision",
+          summary: "Choose whether to keep the legacy parser fixture.",
+        },
+      ],
+      decisionResolutions: [
+        { gateId: "gate:recon", resolution: "Keep the legacy fixture for this fix." },
+      ],
+      diffFeedback: [
+        {
+          assignmentId: "fix",
+          file: "src/parser.ts",
+          lineStart: 42,
+          lineEnd: 48,
+          comment: "Empty input still falls through to the legacy branch.",
+          severity: "blocking",
+        },
+      ],
+    },
+    capabilities,
+  });
+  assert.equal(resolved.decisionGates[0]?.status, "resolved");
+  const diff = resolved.assignments.find((assignment) => assignment.id === "diff-feedback-1");
+  assert.include(diff?.prompt ?? "", "src/parser.ts:42-48");
+  assert.include(diff?.prompt ?? "", "Empty input still falls through");
+  assert.deepEqual(diff?.dependsOn, ["fix"]);
+});
+
 it("turns feedback into completed assignments and knowledge graph edges", () => {
   const feedback = [
     {

@@ -761,7 +761,15 @@ const completedFeedbackByAssignment = (
       .map((item) => [item.assignmentId, item]),
   );
 
-const waitingStatuses = new Set(["blocked", "waiting", "needs_input", "needs-input", "input"]);
+const waitingStatuses = new Set([
+  "blocked",
+  "waiting",
+  "needs_input",
+  "needs-input",
+  "needs_decision",
+  "needs-decision",
+  "input",
+]);
 const failedStatuses = new Set(["failed", "failure", "blocked", "error", "errored"]);
 
 const errorSignature = (item: OrchestratorMcpCommanderFeedback) =>
@@ -855,6 +863,104 @@ export function stalledAssignments(
   return stalled;
 }
 
+export function decisionGates(
+  planInput: OrchestratorMcpCommanderPlanInput,
+): OrchestratorMcpCommanderPlanResult["decisionGates"] {
+  const resolutions = new Map(
+    (planInput.decisionResolutions ?? []).map((item) => [item.gateId, item.resolution]),
+  );
+  const gates = new Map<string, OrchestratorMcpCommanderPlanResult["decisionGates"][number]>();
+  for (const item of planInput.feedback ?? []) {
+    if (!waitingStatuses.has(item.status.toLowerCase())) continue;
+    const id = `gate:${item.assignmentId}`;
+    const resolution = resolutions.get(id);
+    gates.set(id, {
+      id,
+      assignmentId: item.assignmentId,
+      question: `需要你决定：${item.summary}`,
+      options: ["按 commander 默认方案继续", "停止这个 assignment", "重新规划这一支"],
+      status: resolution === undefined ? "open" : "resolved",
+      ...(resolution === undefined ? {} : { resolution }),
+    });
+  }
+  for (const item of stalledAssignments(planInput)) {
+    if (!item.waitingForInput) continue;
+    const id = `gate:${item.assignmentId}`;
+    if (gates.has(id)) continue;
+    const resolution = resolutions.get(id);
+    gates.set(id, {
+      id,
+      assignmentId: item.assignmentId,
+      question: `需要你决定：${item.reason}`,
+      options: ["按 commander 默认方案继续", "停止这个 assignment", "重新规划这一支"],
+      status: resolution === undefined ? "open" : "resolved",
+      ...(resolution === undefined ? {} : { resolution }),
+    });
+  }
+  return [...gates.values()];
+}
+
+function commanderInbox(input: {
+  readonly planInput: OrchestratorMcpCommanderPlanInput;
+  readonly assignments: ReadonlyArray<OrchestratorMcpCommanderAssignment>;
+  readonly gates: OrchestratorMcpCommanderPlanResult["decisionGates"];
+  readonly stalled: OrchestratorMcpCommanderPlanResult["stalled"];
+}): OrchestratorMcpCommanderPlanResult["inbox"] {
+  const inbox: Array<OrchestratorMcpCommanderPlanResult["inbox"][number]> = [];
+  for (const gate of input.gates) {
+    if (gate.status !== "open") continue;
+    inbox.push({
+      assignmentId: gate.assignmentId,
+      status: "needs_decision",
+      question: gate.question,
+      options: [...gate.options],
+      impact: "决定前，这个 assignment 和依赖它的后续工作不会继续派发。",
+      defaultAction: "按 commander 默认方案继续",
+    });
+  }
+  const kindById = new Map(input.assignments.map((assignment) => [assignment.id, assignment.kind]));
+  for (const item of input.planInput.feedback ?? []) {
+    const kind = kindById.get(item.assignmentId);
+    if (kind === undefined || !isCompletedStatus(item.status)) continue;
+    if (evidenceSufficient(kind, item)) continue;
+    inbox.push({
+      assignmentId: item.assignmentId,
+      status: "needs_evidence",
+      question: "这个 assignment 自报完成，但证据还不够。先补证据，不要直接验收。",
+      options: ["补齐 diff/测试证据", "重新派发验证", "停止验收"],
+      impact: "证据补齐前，下游 assignment 不会被当作已完成依赖。",
+      defaultAction: "补齐 diff/测试证据",
+    });
+  }
+  for (const item of input.stalled) {
+    inbox.push({
+      assignmentId: item.assignmentId,
+      status: "stalled",
+      question: `这个 assignment 已停滞：${item.reason}`,
+      options: ["换代理重试", "缩小范围后重试", "停止这一支"],
+      impact: "停滞节点不会继续自动重试，避免重复烧预算。",
+      defaultAction: "缩小范围后重试",
+    });
+  }
+  const accepted = acceptedAssignmentIds(
+    { assignments: input.assignments } as OrchestratorMcpCommanderPlanResult,
+    input.planInput.feedback,
+  );
+  for (const assignment of input.assignments) {
+    if (assignment.kind !== "review") continue;
+    if (!assignment.dependsOn.every((dependency) => accepted.has(dependency))) continue;
+    inbox.push({
+      assignmentId: assignment.id,
+      status: "ready_for_review",
+      question: "前置工作已有证据，可以进入审查。",
+      options: ["开始审查", "先补更多证据", "停止这一支"],
+      impact: "审查会基于已验收证据判断是否可集成。",
+      defaultAction: "开始审查",
+    });
+  }
+  return inbox;
+}
+
 function templatesWithRetries(
   planInput: OrchestratorMcpCommanderPlanInput,
 ): ReadonlyArray<TaskTemplate> {
@@ -911,7 +1017,30 @@ function templatesWithRetries(
       (dependency) => retryIdByOriginal.get(dependency) ?? dependency,
     ),
   }));
-  return [...rewritten, ...retries];
+  const baseIds = new Set(base.map((template) => template.id));
+  const diffTemplates = (planInput.diffFeedback ?? []).map((item, index) => {
+    const lineRange =
+      item.lineStart === undefined
+        ? item.file
+        : `${item.file}:${item.lineStart}${item.lineEnd === undefined ? "" : `-${item.lineEnd}`}`;
+    return {
+      id: `diff-feedback-${index + 1}`,
+      title: `Fix diff feedback in ${lineRange}`,
+      kind: item.severity === "non_blocking" ? ("review" as const) : ("implementation" as const),
+      role: item.severity === "non_blocking" ? ("review" as const) : ("implementation" as const),
+      dependsOn:
+        item.assignmentId !== undefined && baseIds.has(item.assignmentId)
+          ? [retryIdByOriginal.get(item.assignmentId) ?? item.assignmentId]
+          : [],
+      objective: `Address this diff feedback only in ${lineRange}: ${item.comment} Keep the change scoped to the named file and line range unless evidence shows the root cause is adjacent.`,
+      acceptance: [
+        `The feedback in ${lineRange} is addressed or proven not applicable with evidence.`,
+        "No unrelated files or behavior are changed.",
+      ],
+      verification: ["Run targeted tests or checks for the named file and line range."],
+    } satisfies TaskTemplate;
+  });
+  return [...rewritten, ...retries, ...diffTemplates];
 }
 
 function bulletList(items: ReadonlyArray<string>): string {
@@ -1077,12 +1206,16 @@ export function readyAssignments(
     ),
   );
   const stalled = new Set(plan.stalled.map((item) => item.assignmentId));
+  const openGates = new Set(
+    plan.decisionGates.filter((gate) => gate.status === "open").map((gate) => gate.assignmentId),
+  );
   return plan.assignments
     .filter(
       (assignment) =>
         !completed.has(assignment.id) &&
         !superseded.has(assignment.id) &&
-        !stalled.has(assignment.id),
+        !stalled.has(assignment.id) &&
+        !openGates.has(assignment.id),
     )
     .filter((assignment) => assignment.dependsOn.every((dependency) => completed.has(dependency)))
     .slice(0, limit);
@@ -1219,6 +1352,15 @@ function sanitizePlanInput(
       ...entry,
       scopeTags: [...redactCommanderStrings(entry.scopeTags)],
       failureReasons: [...redactCommanderStrings(entry.failureReasons)],
+    })),
+    diffFeedback: (planInput.diffFeedback ?? []).map((item) => ({
+      ...item,
+      file: redactCommanderText(item.file),
+      comment: redactCommanderText(item.comment),
+    })),
+    decisionResolutions: (planInput.decisionResolutions ?? []).map((item) => ({
+      ...item,
+      resolution: redactCommanderText(item.resolution),
     })),
     knowledge: (planInput.knowledge ?? []).map((item) => ({
       ...item,
@@ -1502,6 +1644,13 @@ export function planCommander(input: {
           ],
     budget: commanderBudgetState(planInput),
     stalled: stalledAssignments(planInput),
+    decisionGates: decisionGates(planInput),
+    inbox: commanderInbox({
+      planInput,
+      assignments,
+      gates: decisionGates(planInput),
+      stalled: stalledAssignments(planInput),
+    }),
     decisionRouting,
     contextPack: planInput.contextPack ?? {},
     agentRoster: agentRoster(input.capabilities, planInput),

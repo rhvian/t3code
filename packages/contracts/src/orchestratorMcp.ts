@@ -922,6 +922,23 @@ export const OrchestratorMcpCommanderPlaybook = Schema.Struct({
 });
 export type OrchestratorMcpCommanderPlaybook = typeof OrchestratorMcpCommanderPlaybook.Type;
 
+export const OrchestratorMcpCommanderDiffFeedback = Schema.Struct({
+  assignmentId: Schema.optional(Schema.String),
+  file: Schema.String,
+  lineStart: Schema.optional(PositiveInt),
+  lineEnd: Schema.optional(PositiveInt),
+  comment: Schema.String,
+  severity: Schema.optional(Schema.Literals(["blocking", "non_blocking"])),
+});
+export type OrchestratorMcpCommanderDiffFeedback = typeof OrchestratorMcpCommanderDiffFeedback.Type;
+
+export const OrchestratorMcpCommanderDecisionResolution = Schema.Struct({
+  gateId: Schema.String,
+  resolution: Schema.String,
+});
+export type OrchestratorMcpCommanderDecisionResolution =
+  typeof OrchestratorMcpCommanderDecisionResolution.Type;
+
 export const OrchestratorMcpCommanderPlaybookImport = Schema.Struct({
   accepted: Schema.Boolean,
   rejectedReasons: Schema.Array(Schema.String),
@@ -974,6 +991,8 @@ export const OrchestratorMcpCommanderPlanInput = Schema.Struct({
   dryRun: Schema.optional(Schema.Boolean),
   approval: Schema.optional(OrchestratorMcpCommanderApprovalInput),
   playbook: Schema.optional(OrchestratorMcpCommanderPlaybook),
+  diffFeedback: Schema.optional(Schema.Array(OrchestratorMcpCommanderDiffFeedback)),
+  decisionResolutions: Schema.optional(Schema.Array(OrchestratorMcpCommanderDecisionResolution)),
 });
 export type OrchestratorMcpCommanderPlanInput = typeof OrchestratorMcpCommanderPlanInput.Type;
 
@@ -1055,6 +1074,26 @@ export const OrchestratorMcpCommanderDispatch = Schema.Struct({
 });
 export type OrchestratorMcpCommanderDispatch = typeof OrchestratorMcpCommanderDispatch.Type;
 
+export const OrchestratorMcpCommanderDecisionGate = Schema.Struct({
+  id: Schema.String,
+  assignmentId: Schema.String,
+  question: Schema.String,
+  options: Schema.Array(Schema.String),
+  status: Schema.Literals(["open", "resolved"]),
+  resolution: Schema.optional(Schema.String),
+});
+export type OrchestratorMcpCommanderDecisionGate = typeof OrchestratorMcpCommanderDecisionGate.Type;
+
+export const OrchestratorMcpCommanderInboxItem = Schema.Struct({
+  assignmentId: Schema.String,
+  status: Schema.Literals(["needs_decision", "needs_evidence", "stalled", "ready_for_review"]),
+  question: Schema.String,
+  options: Schema.Array(Schema.String),
+  impact: Schema.String,
+  defaultAction: Schema.String,
+});
+export type OrchestratorMcpCommanderInboxItem = typeof OrchestratorMcpCommanderInboxItem.Type;
+
 export const OrchestratorMcpCommanderPlanResult = Schema.Struct({
   goal: Schema.String,
   summary: Schema.String,
@@ -1069,6 +1108,8 @@ export const OrchestratorMcpCommanderPlanResult = Schema.Struct({
   nextActions: Schema.Array(Schema.String),
   budget: OrchestratorMcpCommanderBudgetState,
   stalled: Schema.Array(OrchestratorMcpCommanderStalledAssignment),
+  decisionGates: Schema.Array(OrchestratorMcpCommanderDecisionGate),
+  inbox: Schema.Array(OrchestratorMcpCommanderInboxItem),
   decisionRouting: Schema.Array(OrchestratorMcpCommanderDecisionChoice),
   contextPack: OrchestratorMcpCommanderContextPack,
   agentRoster: Schema.Array(OrchestratorMcpCommanderAgentRosterEntry),
