@@ -737,7 +737,7 @@ const failedFeedbackByAssignment = (
 const isCompletedStatus = (status: string) =>
   ["completed", "complete", "passed", "pass", "done", "success"].includes(status.toLowerCase());
 
-export function evidenceSufficient(
+function evidenceSufficient(
   kind: OrchestratorMcpCommanderTaskKind,
   feedback: OrchestratorMcpCommanderFeedback,
 ): boolean {
@@ -780,7 +780,7 @@ const errorSignature = (item: OrchestratorMcpCommanderFeedback) =>
     .trim()
     .slice(0, 160);
 
-export function commanderBudgetState(
+function commanderBudgetState(
   planInput: OrchestratorMcpCommanderPlanInput,
 ): OrchestratorMcpCommanderPlanResult["budget"] {
   const budget = {
@@ -811,7 +811,7 @@ export function commanderBudgetState(
   };
 }
 
-export function stalledAssignments(
+function stalledAssignments(
   planInput: OrchestratorMcpCommanderPlanInput,
 ): OrchestratorMcpCommanderPlanResult["stalled"] {
   const budget = commanderBudgetState(planInput);
@@ -863,7 +863,7 @@ export function stalledAssignments(
   return stalled;
 }
 
-export function decisionGates(
+function decisionGates(
   planInput: OrchestratorMcpCommanderPlanInput,
 ): OrchestratorMcpCommanderPlanResult["decisionGates"] {
   const resolutions = new Map(
