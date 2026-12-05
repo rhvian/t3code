@@ -871,6 +871,20 @@ export const OrchestratorMcpCommanderContextPack = Schema.Struct({
 });
 export type OrchestratorMcpCommanderContextPack = typeof OrchestratorMcpCommanderContextPack.Type;
 
+export const OrchestratorMcpCommanderToolCatalogPolicy = Schema.Struct({
+  mode: Schema.Literals(["default", "commander_no_dispatch", "custom"]),
+  hiddenTools: Schema.Array(Schema.String),
+  securityBoundary: Schema.Literal(false),
+});
+export type OrchestratorMcpCommanderToolCatalogPolicy =
+  typeof OrchestratorMcpCommanderToolCatalogPolicy.Type;
+
+export const OrchestratorMcpCommanderToolCatalogInput = Schema.Struct({
+  hiddenTools: Schema.optional(Schema.Array(Schema.String)),
+});
+export type OrchestratorMcpCommanderToolCatalogInput =
+  typeof OrchestratorMcpCommanderToolCatalogInput.Type;
+
 export const OrchestratorMcpCommanderAgentProfile = Schema.Struct({
   profileId: Schema.optional(Schema.String),
   name: Schema.optional(Schema.String),
@@ -880,6 +894,8 @@ export const OrchestratorMcpCommanderAgentProfile = Schema.Struct({
   thinkingOptionId: Schema.optional(Schema.String),
   featureValues: Schema.optional(Schema.Array(ProviderOptionSelection)),
   usageReportIds: Schema.optional(Schema.Array(Schema.String)),
+  visibility: Schema.optional(Schema.Literals(["foreground", "background"])),
+  toolCatalog: Schema.optional(OrchestratorMcpCommanderToolCatalogInput),
   providerInstanceId: ProviderInstanceId,
   model: Schema.optional(Schema.String),
   capabilities: Schema.optional(Schema.Array(Schema.String)),
@@ -905,6 +921,8 @@ export const OrchestratorMcpCommanderAgentRosterEntry = Schema.Struct({
   thinkingOptionId: Schema.optional(Schema.String),
   featureValues: Schema.optional(Schema.Array(ProviderOptionSelection)),
   usageReportIds: Schema.optional(Schema.Array(Schema.String)),
+  visibility: Schema.Literals(["foreground", "background"]),
+  toolCatalog: OrchestratorMcpCommanderToolCatalogPolicy,
   providerInstanceId: ProviderInstanceId,
   driverKind: ProviderDriverKind,
   displayName: Schema.NullOr(Schema.String),
@@ -1173,6 +1191,7 @@ export const OrchestratorMcpCommanderPlanInput = Schema.Struct({
   pendingPermissions: Schema.optional(Schema.Array(OrchestratorMcpCommanderPendingPermissionInput)),
   schedules: Schema.optional(Schema.Array(OrchestratorMcpCommanderScheduleInput)),
   heartbeats: Schema.optional(Schema.Array(OrchestratorMcpCommanderHeartbeatInput)),
+  visibility: Schema.optional(Schema.Literals(["foreground", "background"])),
 });
 export type OrchestratorMcpCommanderPlanInput = typeof OrchestratorMcpCommanderPlanInput.Type;
 
@@ -1188,6 +1207,8 @@ export const OrchestratorMcpCommanderAgent = Schema.Struct({
   featureValues: Schema.optional(Schema.Array(ProviderOptionSelection)),
   usageReportIds: Schema.optional(Schema.Array(Schema.String)),
   fallbackReason: Schema.optional(Schema.String),
+  visibility: Schema.Literals(["foreground", "background"]),
+  toolCatalog: OrchestratorMcpCommanderToolCatalogPolicy,
   providerInstanceId: ProviderInstanceId,
   driverKind: ProviderDriverKind,
   displayName: Schema.NullOr(Schema.String),
@@ -1220,6 +1241,8 @@ export const OrchestratorMcpCommanderAssignment = Schema.Struct({
   dependsOn: Schema.Array(Schema.String),
   agent: OrchestratorMcpCommanderAgent,
   isolation: Schema.Literals(["shared", "worktree"]),
+  visibility: Schema.Literals(["foreground", "background"]),
+  toolCatalog: OrchestratorMcpCommanderToolCatalogPolicy,
   workspace: OrchestratorMcpCommanderAssignmentWorkspace,
   prompt: Schema.String,
   acceptance: Schema.Array(Schema.String),
@@ -1312,6 +1335,7 @@ export const OrchestratorMcpCommanderPlanResult = Schema.Struct({
   pendingPermissions: Schema.Array(OrchestratorMcpCommanderPendingPermission),
   schedules: Schema.Array(OrchestratorMcpCommanderSchedule),
   heartbeats: Schema.Array(OrchestratorMcpCommanderHeartbeat),
+  backgroundAssignmentIds: Schema.Array(Schema.String),
   decisionRouting: Schema.Array(OrchestratorMcpCommanderDecisionChoice),
   contextPack: OrchestratorMcpCommanderContextPack,
   agentRoster: Schema.Array(OrchestratorMcpCommanderAgentRosterEntry),
@@ -1357,6 +1381,8 @@ export const OrchestratorMcpCommanderAssignmentState = Schema.Struct({
   permissionReason: Schema.optional(Schema.String),
   heartbeatId: Schema.optional(Schema.String),
   heartbeatStatus: Schema.optional(Schema.String),
+  visibility: Schema.optional(Schema.String),
+  toolCatalog: Schema.optional(OrchestratorMcpCommanderToolCatalogPolicy),
 });
 export type OrchestratorMcpCommanderAssignmentState =
   typeof OrchestratorMcpCommanderAssignmentState.Type;

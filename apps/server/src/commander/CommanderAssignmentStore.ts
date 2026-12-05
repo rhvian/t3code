@@ -9,8 +9,10 @@ import type {
   OrchestratorMcpCommanderPendingPermission,
   OrchestratorMcpCommanderSchedule,
   OrchestratorMcpCommanderTaskKind,
+  OrchestratorMcpCommanderToolCatalogPolicy,
   OrchestratorMcpTaskRole,
 } from "@t3tools/contracts";
+import { OrchestratorMcpCommanderToolCatalogPolicy as ToolCatalogPolicySchema } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -67,6 +69,8 @@ export interface CommanderAssignmentRecord {
   readonly deliveryOutcome?: string;
   readonly permissionState?: string;
   readonly permissionReason?: string;
+  readonly visibility: string;
+  readonly toolCatalog: OrchestratorMcpCommanderToolCatalogPolicy;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
@@ -110,6 +114,8 @@ const AssignmentDbRow = Schema.Struct({
   deliveryOutcome: Schema.NullOr(Schema.String),
   permissionState: Schema.NullOr(Schema.String),
   permissionReason: Schema.NullOr(Schema.String),
+  visibility: Schema.String,
+  toolCatalog: Schema.String,
   createdAt: Schema.String,
   updatedAt: Schema.String,
 });
@@ -155,6 +161,11 @@ const toRecord = (row: typeof AssignmentDbRow.Type): CommanderAssignmentRecord =
   ...(row.deliveryOutcome === null ? {} : { deliveryOutcome: row.deliveryOutcome }),
   ...(row.permissionState === null ? {} : { permissionState: row.permissionState }),
   ...(row.permissionReason === null ? {} : { permissionReason: row.permissionReason }),
+  visibility: row.visibility,
+  toolCatalog:
+    row.toolCatalog === "{}"
+      ? { mode: "default" as const, hiddenTools: [], securityBoundary: false as const }
+      : decodeToolCatalog(row.toolCatalog),
   createdAt: row.createdAt,
   updatedAt: row.updatedAt,
 });
@@ -164,6 +175,7 @@ const encodeUnknown = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodeStringRecord = Schema.decodeSync(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)),
 );
+const decodeToolCatalog = Schema.decodeSync(Schema.fromJsonString(ToolCatalogPolicySchema));
 
 const hasEvidence = (item: OrchestratorMcpCommanderFeedback) =>
   (item.changedFiles?.length ?? 0) > 0 ||
@@ -233,6 +245,9 @@ export class CommanderAssignmentStore extends Context.Service<
     readonly listAssignments: (
       runId: string,
     ) => Effect.Effect<ReadonlyArray<CommanderAssignmentRecord>, CommanderAssignmentStoreError>;
+    readonly getAssignmentByChildThread: (
+      childThreadId: string,
+    ) => Effect.Effect<CommanderAssignmentRecord | undefined, CommanderAssignmentStoreError>;
     readonly upsertAssignments: (input: {
       readonly runId: string;
       readonly assignments: ReadonlyArray<OrchestratorMcpCommanderAssignment>;
@@ -367,6 +382,8 @@ const make = Effect.gen(function* () {
         delivery_outcome AS "deliveryOutcome",
         permission_state AS "permissionState",
         permission_reason AS "permissionReason",
+        visibility,
+        tool_catalog AS "toolCatalog",
         created_at AS "createdAt",
         updated_at AS "updatedAt"
       FROM commander_assignments
@@ -453,6 +470,30 @@ const make = Effect.gen(function* () {
       );
     }),
 
+    getAssignmentByChildThread: Effect.fn("CommanderAssignmentStore.getAssignmentByChildThread")(
+      function (childThreadId) {
+        return sql`
+          SELECT run_id AS "runId"
+          FROM commander_assignments
+          WHERE child_thread_id = ${childThreadId}
+          LIMIT 1
+        `.pipe(
+          Effect.flatMap((rows) => {
+            const runId = (rows[0] as { readonly runId: string } | undefined)?.runId;
+            if (runId === undefined) return Effect.undefined;
+            return listRows({ runId }).pipe(
+              Effect.map((assignmentRows) =>
+                assignmentRows
+                  .map(toRecord)
+                  .find((record) => record.childThreadId === childThreadId),
+              ),
+            );
+          }),
+          Effect.mapError(mapError("getAssignmentByChildThread")),
+        );
+      },
+    ),
+
     upsertAssignments: Effect.fn("CommanderAssignmentStore.upsertAssignments")(function (input) {
       return sql
         .withTransaction(
@@ -462,7 +503,7 @@ const make = Effect.gen(function* () {
               INSERT INTO commander_assignments (
                 run_id, assignment_id, dispatch_id, title, kind, role, attempt, supersedes, depends_on,
                 agent, isolation, prompt, acceptance, verification, report_format, status,
-                changed_files, tests, evidence, failures, approval, dispatch_status, release_state, workspace_id, workspace_archive_policy, workspace_state, created_at, updated_at
+                changed_files, tests, evidence, failures, approval, dispatch_status, release_state, workspace_id, workspace_archive_policy, workspace_state, visibility, tool_catalog, created_at, updated_at
               )
               VALUES (
                 ${input.runId}, ${assignment.id}, ${assignment.dispatchId}, ${redactCommanderText(assignment.title)}, ${assignment.kind},
@@ -470,7 +511,7 @@ const make = Effect.gen(function* () {
                 ${encodeStringArray(assignment.dependsOn)}, ${encodeUnknown(assignment.agent)},
                 ${assignment.isolation}, ${redactCommanderText(assignment.prompt)}, ${encodeStringArray(redactCommanderStrings(assignment.acceptance))},
                 ${encodeStringArray(redactCommanderStrings(assignment.verification))}, ${encodeStringArray(redactCommanderStrings(assignment.reportFormat))},
-                'planned', '[]', '[]', '[]', '[]', ${input.approval === undefined ? null : encodeUnknown(input.approval)}, 'planned', 'retained', ${assignment.workspace.id}, ${assignment.workspace.archivePolicy}, 'retained', ${input.now}, ${input.now}
+                'planned', '[]', '[]', '[]', '[]', ${input.approval === undefined ? null : encodeUnknown(input.approval)}, 'planned', 'retained', ${assignment.workspace.id}, ${assignment.workspace.archivePolicy}, 'retained', ${assignment.visibility}, ${encodeUnknown(assignment.toolCatalog)}, ${input.now}, ${input.now}
               )
               ON CONFLICT (run_id, assignment_id) DO UPDATE SET
                 dispatch_id = excluded.dispatch_id,
@@ -489,6 +530,8 @@ const make = Effect.gen(function* () {
                 approval = excluded.approval,
                 workspace_id = excluded.workspace_id,
                 workspace_archive_policy = excluded.workspace_archive_policy,
+                visibility = excluded.visibility,
+                tool_catalog = excluded.tool_catalog,
                 workspace_state = CASE
                   WHEN commander_assignments.status = 'completed' AND excluded.workspace_archive_policy = 'archive_on_completion'
                   THEN 'archived'

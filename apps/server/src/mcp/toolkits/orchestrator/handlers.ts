@@ -151,6 +151,8 @@ const toAssignmentState = (
   ...(record.deliveryOutcome === undefined ? {} : { deliveryOutcome: record.deliveryOutcome }),
   ...(record.permissionState === undefined ? {} : { permissionState: record.permissionState }),
   ...(record.permissionReason === undefined ? {} : { permissionReason: record.permissionReason }),
+  visibility: record.visibility,
+  toolCatalog: record.toolCatalog,
 });
 
 const storeFailure = (error: CommanderAssignmentStore.CommanderAssignmentStoreError) =>
@@ -191,6 +193,15 @@ const handlers = {
         scope,
         "commander_dispatch",
       );
+      const callerAssignment = yield* store
+        .getAssignmentByChildThread(threadScope.thread.threadId)
+        .pipe(Effect.mapError(storeFailure));
+      if (callerAssignment?.toolCatalog.hiddenTools.includes("commander_dispatch") === true) {
+        return yield* new OrchestratorMcpFailure({
+          code: "orchestration_error",
+          message: "commander_dispatch is hidden for this worker by tool catalog shaping.",
+        });
+      }
       const capabilities = yield* service.capabilities(scope, {});
       const runId = commanderRunId(threadScope, input);
       const now = DateTime.formatIso(yield* DateTime.now);
@@ -220,6 +231,8 @@ const handlers = {
               assignment.workspace.archivePolicy === "archive_on_completion"
                 ? "archived"
                 : "retained",
+            visibility: assignment.visibility,
+            toolCatalog: assignment.toolCatalog,
             ...(plan.followUps.find((item) => item.assignmentId === assignment.id) === undefined
               ? {}
               : {

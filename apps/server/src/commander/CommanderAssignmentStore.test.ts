@@ -28,8 +28,20 @@ const assignment = {
     requestedEffort: "high" as const,
     effectiveEffort: "high" as const,
     effortDowngraded: false,
+    visibility: "background" as const,
+    toolCatalog: {
+      mode: "commander_no_dispatch" as const,
+      hiddenTools: ["commander_dispatch"],
+      securityBoundary: false as const,
+    },
   },
   isolation: "shared" as const,
+  visibility: "background" as const,
+  toolCatalog: {
+    mode: "commander_no_dispatch" as const,
+    hiddenTools: ["commander_dispatch"],
+    securityBoundary: false as const,
+  },
   workspace: {
     id: "run-1",
     isolation: "shared" as const,
@@ -247,6 +259,10 @@ layer("CommanderAssignmentStore", (it) => {
       assert.equal(completed[0]?.releaseState, "released");
       assert.equal(completed[0]?.workspaceId, "run-1");
       assert.equal(completed[0]?.workspaceState, "archived");
+      assert.equal(completed[0]?.visibility, "background");
+      assert.equal(completed[0]?.toolCatalog.mode, "commander_no_dispatch");
+      const byChild = yield* store.getAssignmentByChildThread("thread-child-1");
+      assert.equal(byChild?.assignmentId, "recon");
 
       yield* store.recordFeedback({
         runId: "run-1",

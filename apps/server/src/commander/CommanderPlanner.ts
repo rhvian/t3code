@@ -42,6 +42,8 @@ interface AgentCandidate {
   readonly thinkingOptionId?: string;
   readonly featureValues: ReadonlyArray<{ readonly id: string; readonly value: string | boolean }>;
   readonly usageReportIds: ReadonlyArray<string>;
+  readonly visibility?: "foreground" | "background";
+  readonly hiddenTools: ReadonlyArray<string>;
   readonly capabilities: ReadonlyArray<string>;
   readonly disabledKinds: ReadonlyArray<OrchestratorMcpCommanderTaskKind>;
   readonly available: boolean;
@@ -406,6 +408,21 @@ function classifyGoal(goal: string): ReadonlyArray<TaskTemplate> {
   ];
 }
 
+function toolCatalogPolicy(
+  hiddenTools: ReadonlyArray<string>,
+): OrchestratorMcpCommanderAssignment["toolCatalog"] {
+  const tools = [...hiddenTools];
+  return {
+    mode: tools.includes("commander_dispatch")
+      ? "commander_no_dispatch"
+      : tools.length > 0
+        ? "custom"
+        : "default",
+    hiddenTools: tools,
+    securityBoundary: false,
+  };
+}
+
 function candidates(
   capabilities: OrchestratorMcpCapabilitiesResult,
   profiles: OrchestratorMcpCommanderPlanInput["agentProfiles"],
@@ -443,6 +460,8 @@ function candidates(
           : { thinkingOptionId: profile.thinkingOptionId }),
         featureValues: [...(profile?.featureValues ?? [])],
         usageReportIds: [...(profile?.usageReportIds ?? [])],
+        ...(profile?.visibility === undefined ? {} : { visibility: profile.visibility }),
+        hiddenTools: [...(profile?.toolCatalog?.hiddenTools ?? [])],
         capabilities: [...(profile?.capabilities ?? [])],
         disabledKinds: [...(profile?.disabledKinds ?? [])],
         available,
@@ -491,6 +510,8 @@ function agentRoster(
         : { thinkingOptionId: candidate.thinkingOptionId }),
       featureValues: [...candidate.featureValues],
       usageReportIds: [...candidate.usageReportIds],
+      visibility: candidate.visibility ?? planInput.visibility ?? "foreground",
+      toolCatalog: toolCatalogPolicy(candidate.hiddenTools),
       providerInstanceId: candidate.provider.providerInstanceId,
       driverKind: candidate.provider.driverKind,
       displayName: candidate.provider.displayName,
@@ -789,6 +810,7 @@ function chooseAgent(input: {
   readonly contextHash: string;
   readonly scopeTerms: ReadonlyArray<string>;
   readonly risk: OrchestratorMcpCommanderPlanInput["risk"];
+  readonly visibility: OrchestratorMcpCommanderPlanInput["visibility"];
   readonly exclude?: { readonly providerInstanceId: string; readonly model: string } | undefined;
 }):
   | {
@@ -913,6 +935,8 @@ function chooseAgent(input: {
       featureValues: supportedFeatures,
       usageReportIds: [...candidate.usageReportIds],
       ...(fallbackReason === undefined ? {} : { fallbackReason }),
+      visibility: candidate.visibility ?? input.visibility ?? "foreground",
+      toolCatalog: toolCatalogPolicy(candidate.hiddenTools),
       providerInstanceId: candidate.provider.providerInstanceId,
       driverKind: candidate.provider.driverKind,
       displayName: candidate.provider.displayName,
@@ -1449,6 +1473,7 @@ function buildPrompt(input: {
       ? []
       : [`Profile selection notes:\n${input.agent.profileNotes}`]),
     agentSpecificBrief(input.template, input.agent),
+    `Visibility: ${input.agent.visibility}. Tool catalog shaping: hidden tools ${input.agent.toolCatalog.hiddenTools.length === 0 ? "none" : input.agent.toolCatalog.hiddenTools.join(", ")}. This is catalog shaping only, not a security boundary.${input.agent.toolCatalog.hiddenTools.includes("commander_dispatch") ? " Do not recursively call commander_dispatch." : ""}`,
     `Worker contract:\n- Completion: ${contract.completion}\n- Ask: ${contract.ask}\n- Heartbeat: ${contract.heartbeat}\n- Evidence:\n${bulletList(contract.evidence)}`,
   ];
   if (input.planInput.context !== undefined) {
@@ -1784,6 +1809,13 @@ function sanitizePlanInput(
           typeof feature.value === "string" ? redactCommanderText(feature.value) : feature.value,
       })),
       usageReportIds: [...redactCommanderStrings(profile.usageReportIds)],
+      ...(profile.toolCatalog === undefined
+        ? {}
+        : {
+            toolCatalog: {
+              hiddenTools: [...redactCommanderStrings(profile.toolCatalog.hiddenTools)],
+            },
+          }),
       capabilities: [...redactCommanderStrings(profile.capabilities)],
       scopes: [...redactCommanderStrings(profile.scopes)],
       ...(profile.unavailableReason === undefined
@@ -1896,6 +1928,7 @@ export function planCommander(input: {
       contextHash: hashText(`${planInput.goal}\0${template.id}\0${template.kind}`),
       scopeTerms,
       risk: planInput.risk,
+      visibility: planInput.visibility,
       exclude:
         failedFeedback?.providerInstanceId === undefined || failedFeedback.model === undefined
           ? undefined
@@ -1937,6 +1970,8 @@ export function planCommander(input: {
         dependsOn: [...template.dependsOn],
         agent,
         isolation,
+        visibility: agent.visibility,
+        toolCatalog: agent.toolCatalog,
         workspace: assignmentWorkspace(planInput, template, isolation),
         prompt: buildPrompt({ planInput: planInput, template, agent }),
         acceptance: [...template.acceptance],
@@ -2121,6 +2156,9 @@ export function planCommander(input: {
     ),
     schedules: scheduleStates(planInput),
     heartbeats: heartbeatStates(planInput, assignments),
+    backgroundAssignmentIds: assignments
+      .filter((assignment) => assignment.visibility === "background")
+      .map((assignment) => assignment.id),
     decisionRouting,
     contextPack: planInput.contextPack ?? {},
     agentRoster: agentRoster(input.capabilities, planInput),

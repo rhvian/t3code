@@ -405,6 +405,33 @@ it("separates fresh-run schedules from same-assignment heartbeats", () => {
   assert.equal(plan.heartbeats[1]?.status, "rejected_stale_dispatch");
 });
 
+it("marks background assignments and shapes the tool catalog without claiming a security boundary", () => {
+  const plan = CommanderPlanner.planCommander({
+    planInput: {
+      goal: "Fix the failing parser test",
+      agentProfiles: [
+        {
+          profileId: "background-implementer",
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          model: "gpt-5",
+          capabilities: ["implementation"],
+          visibility: "background",
+          toolCatalog: { hiddenTools: ["commander_dispatch"] },
+        },
+      ],
+    },
+    capabilities,
+  });
+
+  const fix = plan.assignments.find((assignment) => assignment.id === "fix");
+  assert.equal(fix?.visibility, "background");
+  assert.equal(fix?.toolCatalog.mode, "commander_no_dispatch");
+  assert.equal(fix?.toolCatalog.securityBoundary, false);
+  assert.include(plan.backgroundAssignmentIds, "fix");
+  assert.include(fix?.prompt ?? "", "not a security boundary");
+  assert.include(fix?.prompt ?? "", "Do not recursively call commander_dispatch");
+});
+
 it("creates a retry assignment after failed feedback and merges the prior graph", () => {
   const feedback = [
     {
