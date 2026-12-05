@@ -260,6 +260,35 @@ it("uses agent profile notes and launch settings when assigning work", () => {
   );
 });
 
+it("returns a provider discovery receipt without credential probes", () => {
+  const plan = CommanderPlanner.planCommander({
+    planInput: {
+      goal: "Fix the failing parser test",
+      discoveryCapturedAt: "2026-12-05T12:00:00.000Z",
+      agentProfiles: [
+        {
+          profileId: "parser-implementer",
+          usageReportIds: ["codex-local"],
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          model: "gpt-5",
+        },
+      ],
+    },
+    capabilities,
+  });
+
+  assert.equal(plan.discovery.capturedAt, "2026-12-05T12:00:00.000Z");
+  assert.equal(plan.discovery.source, "orchestrator_capabilities");
+  assert.equal(plan.discovery.credentialProbe, false);
+  const codex = plan.discovery.providers.find(
+    (provider) => provider.providerInstanceId === ProviderInstanceId.make("codex"),
+  );
+  assert.equal(codex?.available, true);
+  assert.deepEqual(codex?.models[0]?.supportedEfforts, ["low", "medium", "high", "max"]);
+  assert.deepEqual(codex?.models[0]?.usageReportIds, ["codex-local"]);
+  assert.equal(codex?.models[0]?.options[0]?.id, "reasoningEffort");
+});
+
 it("creates a retry assignment after failed feedback and merges the prior graph", () => {
   const feedback = [
     {

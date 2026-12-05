@@ -898,6 +898,39 @@ export const OrchestratorMcpCommanderAgentRosterEntry = Schema.Struct({
 export type OrchestratorMcpCommanderAgentRosterEntry =
   typeof OrchestratorMcpCommanderAgentRosterEntry.Type;
 
+export const OrchestratorMcpCommanderDiscoveryModel = Schema.Struct({
+  id: Schema.String,
+  label: Schema.optional(Schema.String),
+  options: Schema.Array(OrchestratorMcpModelOption),
+  supportedEfforts: Schema.Array(OrchestratorMcpCommanderEffort),
+  usageReportIds: Schema.Array(Schema.String),
+});
+export type OrchestratorMcpCommanderDiscoveryModel =
+  typeof OrchestratorMcpCommanderDiscoveryModel.Type;
+
+export const OrchestratorMcpCommanderDiscoveryProvider = Schema.Struct({
+  providerInstanceId: ProviderInstanceId,
+  driverKind: ProviderDriverKind,
+  displayName: Schema.NullOr(Schema.String),
+  available: Schema.Boolean,
+  unavailableReason: Schema.optional(Schema.String),
+  runtimeModes: Schema.Array(RuntimeMode),
+  constraints: Schema.Array(Schema.String),
+  omittedModels: Schema.optional(NonNegativeInt),
+  models: Schema.Array(OrchestratorMcpCommanderDiscoveryModel),
+});
+export type OrchestratorMcpCommanderDiscoveryProvider =
+  typeof OrchestratorMcpCommanderDiscoveryProvider.Type;
+
+export const OrchestratorMcpCommanderDiscoverySnapshot = Schema.Struct({
+  capturedAt: Schema.String,
+  source: Schema.String,
+  credentialProbe: Schema.Boolean,
+  providers: Schema.Array(OrchestratorMcpCommanderDiscoveryProvider),
+});
+export type OrchestratorMcpCommanderDiscoverySnapshot =
+  typeof OrchestratorMcpCommanderDiscoverySnapshot.Type;
+
 export const OrchestratorMcpCommanderApprovalInput = Schema.Struct({
   requestedLevel: Schema.optional(RuntimeMode),
   parentLevel: Schema.optional(RuntimeMode),
@@ -967,6 +1000,8 @@ export type OrchestratorMcpCommanderPlaybookImport =
 
 export const OrchestratorMcpCommanderPlanInput = Schema.Struct({
   runId: Schema.optional(Schema.String),
+  discoveryCapturedAt: Schema.optional(Schema.String),
+  discoverySource: Schema.optional(Schema.String),
   goal: OrchestratorMcpPrompt,
   context: Schema.optional(OrchestratorMcpPrompt),
   constraints: Schema.optional(OrchestratorMcpPrompt),
@@ -1140,6 +1175,7 @@ export const OrchestratorMcpCommanderPlanResult = Schema.Struct({
   decisionRouting: Schema.Array(OrchestratorMcpCommanderDecisionChoice),
   contextPack: OrchestratorMcpCommanderContextPack,
   agentRoster: Schema.Array(OrchestratorMcpCommanderAgentRosterEntry),
+  discovery: OrchestratorMcpCommanderDiscoverySnapshot,
   controlSurface: Schema.Struct({
     canPlan: Schema.Boolean,
     canDispatch: Schema.Boolean,

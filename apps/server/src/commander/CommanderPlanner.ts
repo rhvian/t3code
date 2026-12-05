@@ -520,6 +520,53 @@ function agentRoster(
   });
 }
 
+function discoverySnapshot(
+  capabilities: OrchestratorMcpCapabilitiesResult,
+  planInput: OrchestratorMcpCommanderPlanInput,
+): OrchestratorMcpCommanderPlanResult["discovery"] {
+  const allCandidates = candidates(capabilities, planInput.agentProfiles);
+  return {
+    capturedAt: planInput.discoveryCapturedAt ?? "capabilities-snapshot",
+    source: planInput.discoverySource ?? "orchestrator_capabilities",
+    credentialProbe: false,
+    providers: capabilities.providers.map((provider) => ({
+      providerInstanceId: provider.providerInstanceId,
+      driverKind: provider.driverKind,
+      displayName: provider.displayName,
+      available: provider.canRunChildTask,
+      ...(provider.canRunChildTask
+        ? {}
+        : {
+            unavailableReason:
+              provider.constraints.length > 0
+                ? provider.constraints.join("; ")
+                : "Provider cannot run child tasks.",
+          }),
+      runtimeModes: [...(provider.runtimeModes ?? [])],
+      constraints: [...provider.constraints],
+      ...(provider.omittedModels === undefined ? {} : { omittedModels: provider.omittedModels }),
+      models: provider.models.map((model) => {
+        const candidate = allCandidates.find(
+          (item) =>
+            item.provider.providerInstanceId === provider.providerInstanceId &&
+            item.modelId === model.id,
+        );
+        return {
+          id: model.id,
+          ...(model.label === undefined ? {} : { label: model.label }),
+          options: (model.options ?? []).map((option) => ({
+            id: option.id,
+            values: [...option.values],
+            ...(option.default === undefined ? {} : { default: option.default }),
+          })),
+          supportedEfforts: [...(candidate?.supportedEfforts ?? [])],
+          usageReportIds: [...(candidate?.usageReportIds ?? [])],
+        };
+      }),
+    })),
+  };
+}
+
 function performanceScore(
   kind: OrchestratorMcpCommanderTaskKind,
   candidate: AgentCandidate,
@@ -1426,6 +1473,12 @@ function sanitizePlanInput(
             })),
           },
         }),
+    ...(planInput.discoveryCapturedAt === undefined
+      ? {}
+      : { discoveryCapturedAt: redactCommanderText(planInput.discoveryCapturedAt) }),
+    ...(planInput.discoverySource === undefined
+      ? {}
+      : { discoverySource: redactCommanderText(planInput.discoverySource) }),
     goal: redactCommanderText(planInput.goal),
     ...(planInput.context === undefined ? {} : { context: redactCommanderText(planInput.context) }),
     ...(planInput.constraints === undefined
@@ -1775,6 +1828,7 @@ export function planCommander(input: {
     decisionRouting,
     contextPack: planInput.contextPack ?? {},
     agentRoster: agentRoster(input.capabilities, planInput),
+    discovery: discoverySnapshot(input.capabilities, planInput),
     controlSurface: {
       canPlan: true,
       canDispatch: true,
