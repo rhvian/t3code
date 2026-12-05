@@ -30,6 +30,11 @@ const assignment = {
     effortDowngraded: false,
   },
   isolation: "shared" as const,
+  workspace: {
+    id: "run-1",
+    isolation: "shared" as const,
+    archivePolicy: "archive_on_completion" as const,
+  },
   prompt: "Find the failure.",
   acceptance: ["The failure is reproduced."],
   verification: ["Run the reproduction."],
@@ -55,8 +60,15 @@ layer("CommanderAssignmentStore", (it) => {
         environmentId: "env-1",
         parentThreadId: "thread-1",
         goal: "Fix the failing parser test",
+        workspace: {
+          metadata: { issues: "parser-123", summary: "Parser empty input" },
+          archivePolicy: "archive_on_completion",
+        },
         now,
       });
+      const runWorkspace = yield* store.getRunWorkspace("run-1");
+      assert.equal(runWorkspace?.metadata.issues, "parser-123");
+      assert.equal(runWorkspace?.archivePolicy, "archive_on_completion");
       yield* store.upsertAssignments({
         runId: "run-1",
         assignments: [assignment],
@@ -164,6 +176,8 @@ layer("CommanderAssignmentStore", (it) => {
       assert.deepEqual(completed[0]?.evidence, ["diff shows parser empty-input guard"]);
       assert.equal(completed[0]?.dispatchStatus, "settled");
       assert.equal(completed[0]?.releaseState, "released");
+      assert.equal(completed[0]?.workspaceId, "run-1");
+      assert.equal(completed[0]?.workspaceState, "archived");
 
       yield* store.recordFeedback({
         runId: "run-1",

@@ -831,6 +831,34 @@ export const OrchestratorMcpCommanderDecisionChoice = Schema.Struct({
 export type OrchestratorMcpCommanderDecisionChoice =
   typeof OrchestratorMcpCommanderDecisionChoice.Type;
 
+export const OrchestratorMcpCommanderWorkspaceInput = Schema.Struct({
+  issues: Schema.optional(Schema.Array(Schema.String)),
+  summary: Schema.optional(Schema.String),
+  notes: Schema.optional(Schema.String),
+  custom: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  archiveOnFinish: Schema.optional(Schema.Boolean),
+});
+export type OrchestratorMcpCommanderWorkspaceInput =
+  typeof OrchestratorMcpCommanderWorkspaceInput.Type;
+
+export const OrchestratorMcpCommanderWorkspaceState = Schema.Struct({
+  id: Schema.String,
+  metadata: Schema.Record(Schema.String, Schema.String),
+  archivePolicy: Schema.Literals(["archive_on_completion", "retain"]),
+  retainReason: Schema.optional(Schema.String),
+  archived: Schema.Boolean,
+});
+export type OrchestratorMcpCommanderWorkspaceState =
+  typeof OrchestratorMcpCommanderWorkspaceState.Type;
+
+export const OrchestratorMcpCommanderAssignmentWorkspace = Schema.Struct({
+  id: Schema.String,
+  isolation: Schema.Literals(["shared", "worktree"]),
+  archivePolicy: Schema.Literals(["archive_on_completion", "retain"]),
+});
+export type OrchestratorMcpCommanderAssignmentWorkspace =
+  typeof OrchestratorMcpCommanderAssignmentWorkspace.Type;
+
 export const OrchestratorMcpCommanderContextPack = Schema.Struct({
   repoPath: Schema.optional(Schema.String),
   branch: Schema.optional(Schema.String),
@@ -1038,6 +1066,7 @@ export const OrchestratorMcpCommanderPlanInput = Schema.Struct({
   budget: Schema.optional(OrchestratorMcpCommanderBudget),
   tieBreaker: Schema.optional(OrchestratorMcpCommanderTieBreaker),
   contextPack: Schema.optional(OrchestratorMcpCommanderContextPack),
+  workspace: Schema.optional(OrchestratorMcpCommanderWorkspaceInput),
   agentProfiles: Schema.optional(Schema.Array(OrchestratorMcpCommanderAgentProfile)),
   dryRun: Schema.optional(Schema.Boolean),
   approval: Schema.optional(OrchestratorMcpCommanderApprovalInput),
@@ -1091,6 +1120,7 @@ export const OrchestratorMcpCommanderAssignment = Schema.Struct({
   dependsOn: Schema.Array(Schema.String),
   agent: OrchestratorMcpCommanderAgent,
   isolation: Schema.Literals(["shared", "worktree"]),
+  workspace: OrchestratorMcpCommanderAssignmentWorkspace,
   prompt: Schema.String,
   acceptance: Schema.Array(Schema.String),
   verification: Schema.Array(Schema.String),
@@ -1176,6 +1206,7 @@ export const OrchestratorMcpCommanderPlanResult = Schema.Struct({
   contextPack: OrchestratorMcpCommanderContextPack,
   agentRoster: Schema.Array(OrchestratorMcpCommanderAgentRosterEntry),
   discovery: OrchestratorMcpCommanderDiscoverySnapshot,
+  workspace: OrchestratorMcpCommanderWorkspaceState,
   controlSurface: Schema.Struct({
     canPlan: Schema.Boolean,
     canDispatch: Schema.Boolean,
@@ -1207,6 +1238,9 @@ export const OrchestratorMcpCommanderAssignmentState = Schema.Struct({
   heartbeatAt: Schema.optional(Schema.String),
   dispatchStatus: Schema.optional(Schema.String),
   releaseState: Schema.optional(Schema.String),
+  workspaceId: Schema.optional(Schema.String),
+  workspaceArchivePolicy: Schema.optional(Schema.String),
+  workspaceState: Schema.optional(Schema.String),
 });
 export type OrchestratorMcpCommanderAssignmentState =
   typeof OrchestratorMcpCommanderAssignmentState.Type;

@@ -136,6 +136,7 @@ import Migration0122 from "./Migrations/122_CommanderAssignmentStall.ts";
 import Migration0123 from "./Migrations/123_CommanderIdempotency.ts";
 import Migration0124 from "./Migrations/124_CommanderApproval.ts";
 import Migration0125 from "./Migrations/125_CommanderDispatchRuntime.ts";
+import Migration0126 from "./Migrations/126_CommanderWorkspace.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -264,6 +265,7 @@ const migrationEntries = [
   [123, "CommanderIdempotency", Migration0123],
   [124, "CommanderApproval", Migration0124],
   [125, "CommanderDispatchRuntime", Migration0125],
+  [126, "CommanderWorkspace", Migration0126],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

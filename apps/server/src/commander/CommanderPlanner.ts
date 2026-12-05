@@ -567,6 +567,65 @@ function discoverySnapshot(
   };
 }
 
+function workspaceMetadata(planInput: OrchestratorMcpCommanderPlanInput): Record<string, string> {
+  const workspace = planInput.workspace;
+  const metadata: Record<string, string> = {};
+  if (workspace?.issues !== undefined && workspace.issues.length > 0) {
+    metadata.issues = workspace.issues.join(",");
+  }
+  if (workspace?.summary !== undefined) metadata.summary = workspace.summary;
+  if (workspace?.notes !== undefined) metadata.notes = workspace.notes;
+  for (const [key, value] of Object.entries(workspace?.custom ?? {})) {
+    metadata[key] = value;
+  }
+  return metadata;
+}
+
+function workspaceState(
+  planInput: OrchestratorMcpCommanderPlanInput,
+): OrchestratorMcpCommanderPlanResult["workspace"] {
+  const stalled = stalledAssignments(planInput);
+  const openGates = decisionGates(planInput).filter((gate) => gate.status === "open");
+  const retainReason =
+    planInput.workspace?.archiveOnFinish === false
+      ? "archiveOnFinish is disabled for this run."
+      : stalled.length > 0
+        ? "Run has stalled assignments; retain the workspace for debugging."
+        : openGates.length > 0
+          ? "Run has open decision gates; retain the workspace until the decision is resolved."
+          : undefined;
+  return {
+    id: planInput.runId ?? "planned",
+    metadata: workspaceMetadata(planInput),
+    archivePolicy: retainReason === undefined ? "archive_on_completion" : "retain",
+    ...(retainReason === undefined ? {} : { retainReason }),
+    archived: false,
+  };
+}
+
+function assignmentWorkspace(
+  planInput: OrchestratorMcpCommanderPlanInput,
+  template: TaskTemplate,
+  isolation: "shared" | "worktree",
+): OrchestratorMcpCommanderAssignment["workspace"] {
+  const stalled = new Set(stalledAssignments(planInput).map((item) => item.assignmentId));
+  const openGates = new Set(
+    decisionGates(planInput)
+      .filter((gate) => gate.status === "open")
+      .map((gate) => gate.assignmentId),
+  );
+  return {
+    id: planInput.runId ?? "planned",
+    isolation,
+    archivePolicy:
+      planInput.workspace?.archiveOnFinish === false ||
+      stalled.has(template.id) ||
+      openGates.has(template.id)
+        ? "retain"
+        : "archive_on_completion",
+  };
+}
+
 function performanceScore(
   kind: OrchestratorMcpCommanderTaskKind,
   candidate: AgentCandidate,
@@ -1238,6 +1297,14 @@ function buildPrompt(input: {
     ].filter((line): line is string => line !== undefined);
     if (lines.length > 0) sections.push(`Context pack:\n${lines.join("\n")}`);
   }
+  const metadata = workspaceMetadata(input.planInput);
+  if (Object.keys(metadata).length > 0) {
+    sections.push(
+      `Workspace metadata:\n${bulletList(
+        Object.entries(metadata).map(([key, value]) => `${key}: ${value}`),
+      )}`,
+    );
+  }
   if (knowledge.length > 0) {
     sections.push(
       `Knowledge graph hints:\n${bulletList(
@@ -1496,6 +1563,28 @@ function sanitizePlanInput(
         ...(action.receipt === undefined ? {} : { receipt: redactCommanderText(action.receipt) }),
       })),
     })),
+    ...(planInput.workspace === undefined
+      ? {}
+      : {
+          workspace: {
+            issues: [...redactCommanderStrings(planInput.workspace.issues)],
+            ...(planInput.workspace.summary === undefined
+              ? {}
+              : { summary: redactCommanderText(planInput.workspace.summary) }),
+            ...(planInput.workspace.notes === undefined
+              ? {}
+              : { notes: redactCommanderText(planInput.workspace.notes) }),
+            custom: Object.fromEntries(
+              Object.entries(planInput.workspace.custom ?? {}).map(([key, value]) => [
+                redactCommanderText(key),
+                redactCommanderText(value),
+              ]),
+            ),
+            ...(planInput.workspace.archiveOnFinish === undefined
+              ? {}
+              : { archiveOnFinish: planInput.workspace.archiveOnFinish }),
+          },
+        }),
     agentProfiles: (planInput.agentProfiles ?? []).map((profile) => ({
       ...profile,
       ...(profile.profileId === undefined
@@ -1635,6 +1724,11 @@ export function planCommander(input: {
       contextHash: chosen.contextHash,
       latencyMs: 0,
     });
+    const isolation =
+      template.kind === "implementation" &&
+      (planInput.risk === "high" || planInput.contextPack?.worktree === true)
+        ? ("worktree" as const)
+        : ("shared" as const);
     return [
       {
         id: template.id,
@@ -1646,11 +1740,8 @@ export function planCommander(input: {
         ...(template.supersedes === undefined ? {} : { supersedes: template.supersedes }),
         dependsOn: [...template.dependsOn],
         agent,
-        isolation:
-          template.kind === "implementation" &&
-          (planInput.risk === "high" || planInput.contextPack?.worktree === true)
-            ? "worktree"
-            : "shared",
+        isolation,
+        workspace: assignmentWorkspace(planInput, template, isolation),
         prompt: buildPrompt({ planInput: planInput, template, agent }),
         acceptance: [...template.acceptance],
         verification: [
@@ -1829,6 +1920,7 @@ export function planCommander(input: {
     contextPack: planInput.contextPack ?? {},
     agentRoster: agentRoster(input.capabilities, planInput),
     discovery: discoverySnapshot(input.capabilities, planInput),
+    workspace: workspaceState(planInput),
     controlSurface: {
       canPlan: true,
       canDispatch: true,

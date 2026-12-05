@@ -289,6 +289,40 @@ it("returns a provider discovery receipt without credential probes", () => {
   assert.equal(codex?.models[0]?.options[0]?.id, "reasoningEffort");
 });
 
+it("carries workspace metadata and archive policy", () => {
+  const plan = CommanderPlanner.planCommander({
+    planInput: {
+      runId: "run-workspace",
+      goal: "Fix the failing parser test",
+      workspace: {
+        issues: ["parser-123"],
+        summary: "Parser empty input",
+        custom: { owner: "commander" },
+        archiveOnFinish: true,
+      },
+    },
+    capabilities,
+  });
+
+  assert.equal(plan.workspace.id, "run-workspace");
+  assert.equal(plan.workspace.metadata.issues, "parser-123");
+  assert.equal(plan.workspace.metadata.summary, "Parser empty input");
+  assert.equal(plan.workspace.archivePolicy, "archive_on_completion");
+  assert.equal(plan.assignments[0]?.workspace.archivePolicy, "archive_on_completion");
+  assert.include(plan.assignments[0]?.prompt ?? "", "Workspace metadata:");
+  assert.include(plan.assignments[0]?.prompt ?? "", "summary: Parser empty input");
+
+  const retained = CommanderPlanner.planCommander({
+    planInput: {
+      goal: "Fix the failing parser test",
+      workspace: { archiveOnFinish: false },
+    },
+    capabilities,
+  });
+  assert.equal(retained.workspace.archivePolicy, "retain");
+  assert.include(retained.workspace.retainReason ?? "", "archiveOnFinish");
+});
+
 it("creates a retry assignment after failed feedback and merges the prior graph", () => {
   const feedback = [
     {

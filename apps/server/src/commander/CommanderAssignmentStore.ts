@@ -56,6 +56,9 @@ export interface CommanderAssignmentRecord {
   readonly heartbeatAt?: string;
   readonly dispatchStatus: string;
   readonly releaseState: string;
+  readonly workspaceId?: string;
+  readonly workspaceArchivePolicy: string;
+  readonly workspaceState: string;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
@@ -92,6 +95,9 @@ const AssignmentDbRow = Schema.Struct({
   heartbeatAt: Schema.NullOr(Schema.String),
   dispatchStatus: Schema.String,
   releaseState: Schema.String,
+  workspaceId: Schema.NullOr(Schema.String),
+  workspaceArchivePolicy: Schema.String,
+  workspaceState: Schema.String,
   createdAt: Schema.String,
   updatedAt: Schema.String,
 });
@@ -130,12 +136,18 @@ const toRecord = (row: typeof AssignmentDbRow.Type): CommanderAssignmentRecord =
   ...(row.heartbeatAt === null ? {} : { heartbeatAt: row.heartbeatAt }),
   dispatchStatus: row.dispatchStatus,
   releaseState: row.releaseState,
+  ...(row.workspaceId === null ? {} : { workspaceId: row.workspaceId }),
+  workspaceArchivePolicy: row.workspaceArchivePolicy,
+  workspaceState: row.workspaceState,
   createdAt: row.createdAt,
   updatedAt: row.updatedAt,
 });
 
 const encodeStringArray = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 const encodeUnknown = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const decodeStringRecord = Schema.decodeSync(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)),
+);
 
 const hasEvidence = (item: OrchestratorMcpCommanderFeedback) =>
   (item.changedFiles?.length ?? 0) > 0 ||
@@ -186,8 +198,22 @@ export class CommanderAssignmentStore extends Context.Service<
       readonly goal: string;
       readonly context?: string;
       readonly constraints?: string;
+      readonly workspace?: {
+        readonly metadata: Readonly<Record<string, string>>;
+        readonly archivePolicy: string;
+      };
       readonly now: string;
     }) => Effect.Effect<void, CommanderAssignmentStoreError>;
+    readonly getRunWorkspace: (runId: string) => Effect.Effect<
+      | {
+          readonly runId: string;
+          readonly metadata: Readonly<Record<string, string>>;
+          readonly archivePolicy: string;
+          readonly archivedAt?: string;
+        }
+      | undefined,
+      CommanderAssignmentStoreError
+    >;
     readonly listAssignments: (
       runId: string,
     ) => Effect.Effect<ReadonlyArray<CommanderAssignmentRecord>, CommanderAssignmentStoreError>;
@@ -286,6 +312,9 @@ const make = Effect.gen(function* () {
         heartbeat_at AS "heartbeatAt",
         dispatch_status AS "dispatchStatus",
         release_state AS "releaseState",
+        workspace_id AS "workspaceId",
+        workspace_archive_policy AS "workspaceArchivePolicy",
+        workspace_state AS "workspaceState",
         created_at AS "createdAt",
         updated_at AS "updatedAt"
       FROM commander_assignments
@@ -310,20 +339,59 @@ const make = Effect.gen(function* () {
 
   return CommanderAssignmentStore.of({
     ensureRun: Effect.fn("CommanderAssignmentStore.ensureRun")(function (input) {
+      const metadata = Object.fromEntries(
+        Object.entries(input.workspace?.metadata ?? {}).map(([key, value]) => [
+          redactCommanderText(key),
+          redactCommanderText(value),
+        ]),
+      );
       return sql`
         INSERT INTO commander_runs (
-          run_id, environment_id, parent_thread_id, goal, context, constraints, created_at, updated_at
+          run_id, environment_id, parent_thread_id, goal, context, constraints, workspace_metadata, workspace_archive_policy, created_at, updated_at
         )
         VALUES (
           ${input.runId}, ${input.environmentId}, ${input.parentThreadId}, ${redactCommanderText(input.goal)},
-          ${input.context === undefined ? null : redactCommanderText(input.context)}, ${input.constraints === undefined ? null : redactCommanderText(input.constraints)}, ${input.now}, ${input.now}
+          ${input.context === undefined ? null : redactCommanderText(input.context)}, ${input.constraints === undefined ? null : redactCommanderText(input.constraints)}, ${encodeUnknown(metadata)}, ${input.workspace?.archivePolicy ?? "retain"}, ${input.now}, ${input.now}
         )
         ON CONFLICT (run_id) DO UPDATE SET
           goal = excluded.goal,
           context = excluded.context,
           constraints = excluded.constraints,
+          workspace_metadata = excluded.workspace_metadata,
+          workspace_archive_policy = excluded.workspace_archive_policy,
           updated_at = excluded.updated_at
       `.pipe(Effect.mapError(mapError("ensureRun")), Effect.asVoid);
+    }),
+
+    getRunWorkspace: Effect.fn("CommanderAssignmentStore.getRunWorkspace")(function (runId) {
+      return sql`
+        SELECT
+          run_id AS "runId",
+          workspace_metadata AS "metadata",
+          workspace_archive_policy AS "archivePolicy",
+          workspace_archived_at AS "archivedAt"
+        FROM commander_runs
+        WHERE run_id = ${runId}
+      `.pipe(
+        Effect.map((rows) => {
+          const row = rows[0] as
+            | {
+                readonly runId: string;
+                readonly metadata: string;
+                readonly archivePolicy: string;
+                readonly archivedAt: string | null;
+              }
+            | undefined;
+          if (row === undefined) return undefined;
+          return {
+            runId: row.runId,
+            metadata: decodeStringRecord(row.metadata),
+            archivePolicy: row.archivePolicy,
+            ...(row.archivedAt === null ? {} : { archivedAt: row.archivedAt }),
+          };
+        }),
+        Effect.mapError(mapError("getRunWorkspace")),
+      );
     }),
 
     listAssignments: Effect.fn("CommanderAssignmentStore.listAssignments")(function (runId) {
@@ -342,7 +410,7 @@ const make = Effect.gen(function* () {
               INSERT INTO commander_assignments (
                 run_id, assignment_id, dispatch_id, title, kind, role, attempt, supersedes, depends_on,
                 agent, isolation, prompt, acceptance, verification, report_format, status,
-                changed_files, tests, evidence, failures, approval, dispatch_status, release_state, created_at, updated_at
+                changed_files, tests, evidence, failures, approval, dispatch_status, release_state, workspace_id, workspace_archive_policy, workspace_state, created_at, updated_at
               )
               VALUES (
                 ${input.runId}, ${assignment.id}, ${assignment.dispatchId}, ${redactCommanderText(assignment.title)}, ${assignment.kind},
@@ -350,7 +418,7 @@ const make = Effect.gen(function* () {
                 ${encodeStringArray(assignment.dependsOn)}, ${encodeUnknown(assignment.agent)},
                 ${assignment.isolation}, ${redactCommanderText(assignment.prompt)}, ${encodeStringArray(redactCommanderStrings(assignment.acceptance))},
                 ${encodeStringArray(redactCommanderStrings(assignment.verification))}, ${encodeStringArray(redactCommanderStrings(assignment.reportFormat))},
-                'planned', '[]', '[]', '[]', '[]', ${input.approval === undefined ? null : encodeUnknown(input.approval)}, 'planned', 'retained', ${input.now}, ${input.now}
+                'planned', '[]', '[]', '[]', '[]', ${input.approval === undefined ? null : encodeUnknown(input.approval)}, 'planned', 'retained', ${assignment.workspace.id}, ${assignment.workspace.archivePolicy}, 'retained', ${input.now}, ${input.now}
               )
               ON CONFLICT (run_id, assignment_id) DO UPDATE SET
                 dispatch_id = excluded.dispatch_id,
@@ -367,6 +435,13 @@ const make = Effect.gen(function* () {
                 verification = excluded.verification,
                 report_format = excluded.report_format,
                 approval = excluded.approval,
+                workspace_id = excluded.workspace_id,
+                workspace_archive_policy = excluded.workspace_archive_policy,
+                workspace_state = CASE
+                  WHEN commander_assignments.status = 'completed' AND excluded.workspace_archive_policy = 'archive_on_completion'
+                  THEN 'archived'
+                  ELSE commander_assignments.workspace_state
+                END,
                 dispatch_status = CASE
                   WHEN commander_assignments.dispatch_id = excluded.dispatch_id
                   THEN commander_assignments.dispatch_status
@@ -453,6 +528,7 @@ const make = Effect.gen(function* () {
                     same_error_count = CASE WHEN ${clearStall ? 1 : 0} = 1 THEN 0 ELSE same_error_count END,
                     dispatch_status = 'settled',
                     release_state = CASE WHEN ${nextStatus} = 'completed' THEN 'released' ELSE 'retained' END,
+                    workspace_state = CASE WHEN ${nextStatus} = 'completed' AND workspace_archive_policy = 'archive_on_completion' THEN 'archived' ELSE 'retained' END,
                     updated_at = ${input.now}
                   WHERE run_id = ${input.runId} AND assignment_id = ${item.assignmentId}
                 `;

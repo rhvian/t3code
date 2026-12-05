@@ -144,6 +144,9 @@ const toAssignmentState = (
   ...(record.heartbeatAt === undefined ? {} : { heartbeatAt: record.heartbeatAt }),
   dispatchStatus: record.dispatchStatus,
   releaseState: record.releaseState,
+  ...(record.workspaceId === undefined ? {} : { workspaceId: record.workspaceId }),
+  workspaceArchivePolicy: record.workspaceArchivePolicy,
+  workspaceState: record.workspaceState,
 });
 
 const storeFailure = (error: CommanderAssignmentStore.CommanderAssignmentStoreError) =>
@@ -206,6 +209,13 @@ const handlers = {
             ...(assignment.supersedes === undefined ? {} : { supersedes: assignment.supersedes }),
             dispatchStatus: completed.has(assignment.id) ? "settled" : "planned",
             releaseState: completed.has(assignment.id) ? "released" : "retained",
+            workspaceId: assignment.workspace.id,
+            workspaceArchivePolicy: assignment.workspace.archivePolicy,
+            workspaceState:
+              completed.has(assignment.id) &&
+              assignment.workspace.archivePolicy === "archive_on_completion"
+                ? "archived"
+                : "retained",
           })),
           dispatched: [],
           deferred: ready.map((assignment) => assignment.id),
@@ -220,6 +230,20 @@ const handlers = {
           goal: input.goal,
           ...(input.context === undefined ? {} : { context: input.context }),
           ...(input.constraints === undefined ? {} : { constraints: input.constraints }),
+          workspace: {
+            metadata: {
+              ...(input.workspace?.issues === undefined || input.workspace.issues.length === 0
+                ? {}
+                : { issues: input.workspace.issues.join(",") }),
+              ...(input.workspace?.summary === undefined
+                ? {}
+                : { summary: input.workspace.summary }),
+              ...(input.workspace?.notes === undefined ? {} : { notes: input.workspace.notes }),
+              ...input.workspace?.custom,
+            },
+            archivePolicy:
+              input.workspace?.archiveOnFinish === false ? "retain" : "archive_on_completion",
+          },
           now,
         })
         .pipe(Effect.mapError(storeFailure));
