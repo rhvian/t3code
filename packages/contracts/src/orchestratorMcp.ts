@@ -1057,6 +1057,54 @@ export const OrchestratorMcpCommanderPendingPermission = Schema.Struct({
 export type OrchestratorMcpCommanderPendingPermission =
   typeof OrchestratorMcpCommanderPendingPermission.Type;
 
+export const OrchestratorMcpCommanderScheduleInput = Schema.Struct({
+  id: Schema.String,
+  cron: Schema.String,
+  goal: Schema.optional(Schema.String),
+  prompt: Schema.optional(Schema.String),
+  enabled: Schema.optional(Schema.Boolean),
+  archiveOnFinish: Schema.optional(Schema.Boolean),
+  maxRuns: Schema.optional(Schema.Number),
+});
+export type OrchestratorMcpCommanderScheduleInput =
+  typeof OrchestratorMcpCommanderScheduleInput.Type;
+
+export const OrchestratorMcpCommanderSchedule = Schema.Struct({
+  id: Schema.String,
+  cron: Schema.String,
+  enabled: Schema.Boolean,
+  nextRunId: Schema.String,
+  status: Schema.Literals(["scheduled", "disabled", "exhausted"]),
+  archiveOnFinish: Schema.Boolean,
+});
+export type OrchestratorMcpCommanderSchedule = typeof OrchestratorMcpCommanderSchedule.Type;
+
+export const OrchestratorMcpCommanderHeartbeatInput = Schema.Struct({
+  id: Schema.String,
+  assignmentId: Schema.String,
+  dispatchId: Schema.optional(Schema.String),
+  cron: Schema.String,
+  prompt: Schema.String,
+  expiresAt: Schema.optional(Schema.String),
+  maxWakes: Schema.optional(Schema.Number),
+  wakeCount: Schema.optional(Schema.Number),
+});
+export type OrchestratorMcpCommanderHeartbeatInput =
+  typeof OrchestratorMcpCommanderHeartbeatInput.Type;
+
+export const OrchestratorMcpCommanderHeartbeat = Schema.Struct({
+  id: Schema.String,
+  assignmentId: Schema.String,
+  dispatchId: Schema.String,
+  cron: Schema.String,
+  prompt: Schema.String,
+  status: Schema.Literals(["active", "expired", "rejected_stale_dispatch", "exhausted"]),
+  expiresAt: Schema.optional(Schema.String),
+  maxWakes: Schema.Number,
+  wakeCount: Schema.Number,
+});
+export type OrchestratorMcpCommanderHeartbeat = typeof OrchestratorMcpCommanderHeartbeat.Type;
+
 export const OrchestratorMcpCommanderDecisionResolution = Schema.Struct({
   gateId: Schema.String,
   resolution: Schema.String,
@@ -1123,6 +1171,8 @@ export const OrchestratorMcpCommanderPlanInput = Schema.Struct({
   decisionResolutions: Schema.optional(Schema.Array(OrchestratorMcpCommanderDecisionResolution)),
   followUps: Schema.optional(Schema.Array(OrchestratorMcpCommanderFollowUpInput)),
   pendingPermissions: Schema.optional(Schema.Array(OrchestratorMcpCommanderPendingPermissionInput)),
+  schedules: Schema.optional(Schema.Array(OrchestratorMcpCommanderScheduleInput)),
+  heartbeats: Schema.optional(Schema.Array(OrchestratorMcpCommanderHeartbeatInput)),
 });
 export type OrchestratorMcpCommanderPlanInput = typeof OrchestratorMcpCommanderPlanInput.Type;
 
@@ -1260,6 +1310,8 @@ export const OrchestratorMcpCommanderPlanResult = Schema.Struct({
   inbox: Schema.Array(OrchestratorMcpCommanderInboxItem),
   followUps: Schema.Array(OrchestratorMcpCommanderFollowUp),
   pendingPermissions: Schema.Array(OrchestratorMcpCommanderPendingPermission),
+  schedules: Schema.Array(OrchestratorMcpCommanderSchedule),
+  heartbeats: Schema.Array(OrchestratorMcpCommanderHeartbeat),
   decisionRouting: Schema.Array(OrchestratorMcpCommanderDecisionChoice),
   contextPack: OrchestratorMcpCommanderContextPack,
   agentRoster: Schema.Array(OrchestratorMcpCommanderAgentRosterEntry),
@@ -1303,6 +1355,8 @@ export const OrchestratorMcpCommanderAssignmentState = Schema.Struct({
   deliveryOutcome: Schema.optional(Schema.String),
   permissionState: Schema.optional(Schema.String),
   permissionReason: Schema.optional(Schema.String),
+  heartbeatId: Schema.optional(Schema.String),
+  heartbeatStatus: Schema.optional(Schema.String),
 });
 export type OrchestratorMcpCommanderAssignmentState =
   typeof OrchestratorMcpCommanderAssignmentState.Type;

@@ -200,6 +200,42 @@ layer("CommanderAssignmentStore", (it) => {
         now,
       });
 
+      yield* store.upsertSchedules({
+        runId: "run-1",
+        schedules: [
+          {
+            id: "nightly",
+            cron: "0 2 * * *",
+            enabled: true,
+            nextRunId: "run-1:schedule:nightly:1",
+            status: "scheduled",
+            archiveOnFinish: true,
+          },
+        ],
+        now,
+      });
+      yield* store.upsertHeartbeats({
+        runId: "run-1",
+        heartbeats: [
+          {
+            id: "recon-heartbeat",
+            assignmentId: "recon",
+            dispatchId: "dispatch:run-1:recon:1",
+            cron: "*/10 * * * *",
+            prompt: "Continue recon.",
+            status: "active",
+            maxWakes: 3,
+            wakeCount: 1,
+          },
+        ],
+        now,
+      });
+      const schedules = yield* store.listSchedules("run-1");
+      assert.equal(schedules[0]?.nextRunId, "run-1:schedule:nightly:1");
+      const heartbeats = yield* store.listHeartbeats("run-1");
+      assert.equal(heartbeats[0]?.assignmentId, "recon");
+      assert.equal(heartbeats[0]?.wakeCount, 1);
+
       const completed = yield* store.listAssignments("run-1");
       assert.equal(completed[0]?.status, "completed");
       assert.deepEqual(

@@ -5,7 +5,9 @@ import type {
   OrchestratorMcpCommanderExternalAction,
   OrchestratorMcpCommanderFeedback,
   OrchestratorMcpCommanderFollowUp,
+  OrchestratorMcpCommanderHeartbeat,
   OrchestratorMcpCommanderPendingPermission,
+  OrchestratorMcpCommanderSchedule,
   OrchestratorMcpCommanderTaskKind,
   OrchestratorMcpTaskRole,
 } from "@t3tools/contracts";
@@ -294,6 +296,28 @@ export class CommanderAssignmentStore extends Context.Service<
       readonly pendingPermissions: ReadonlyArray<OrchestratorMcpCommanderPendingPermission>;
       readonly now: string;
     }) => Effect.Effect<void, CommanderAssignmentStoreError>;
+    readonly upsertSchedules: (input: {
+      readonly runId: string;
+      readonly schedules: ReadonlyArray<OrchestratorMcpCommanderSchedule>;
+      readonly now: string;
+    }) => Effect.Effect<void, CommanderAssignmentStoreError>;
+    readonly upsertHeartbeats: (input: {
+      readonly runId: string;
+      readonly heartbeats: ReadonlyArray<OrchestratorMcpCommanderHeartbeat>;
+      readonly now: string;
+    }) => Effect.Effect<void, CommanderAssignmentStoreError>;
+    readonly listSchedules: (
+      runId: string,
+    ) => Effect.Effect<
+      ReadonlyArray<OrchestratorMcpCommanderSchedule>,
+      CommanderAssignmentStoreError
+    >;
+    readonly listHeartbeats: (
+      runId: string,
+    ) => Effect.Effect<
+      ReadonlyArray<OrchestratorMcpCommanderHeartbeat>,
+      CommanderAssignmentStoreError
+    >;
   }
 >()("t3/commander/CommanderAssignmentStore") {}
 
@@ -828,6 +852,144 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError(mapError("recordPendingPermissions")), Effect.asVoid);
       },
     ),
+
+    upsertSchedules: Effect.fn("CommanderAssignmentStore.upsertSchedules")(function (input) {
+      return sql
+        .withTransaction(
+          Effect.forEach(
+            input.schedules,
+            (item) =>
+              sql`
+                INSERT INTO commander_schedules (
+                  run_id, schedule_id, cron, enabled, next_run_id, status, archive_on_finish, created_at, updated_at
+                )
+                VALUES (
+                  ${input.runId}, ${item.id}, ${item.cron}, ${item.enabled ? 1 : 0}, ${item.nextRunId}, ${item.status}, ${item.archiveOnFinish ? 1 : 0}, ${input.now}, ${input.now}
+                )
+                ON CONFLICT (run_id, schedule_id) DO UPDATE SET
+                  cron = excluded.cron,
+                  enabled = excluded.enabled,
+                  next_run_id = excluded.next_run_id,
+                  status = excluded.status,
+                  archive_on_finish = excluded.archive_on_finish,
+                  updated_at = excluded.updated_at
+              `,
+            { discard: true },
+          ),
+        )
+        .pipe(Effect.mapError(mapError("upsertSchedules")), Effect.asVoid);
+    }),
+
+    upsertHeartbeats: Effect.fn("CommanderAssignmentStore.upsertHeartbeats")(function (input) {
+      return sql
+        .withTransaction(
+          Effect.forEach(
+            input.heartbeats,
+            (item) =>
+              sql`
+                INSERT INTO commander_heartbeats (
+                  run_id, heartbeat_id, assignment_id, dispatch_id, cron, prompt, status, expires_at, max_wakes, wake_count, created_at, updated_at
+                )
+                VALUES (
+                  ${input.runId}, ${item.id}, ${item.assignmentId}, ${item.dispatchId}, ${item.cron}, ${redactCommanderText(item.prompt)}, ${item.status}, ${item.expiresAt ?? null}, ${item.maxWakes}, ${item.wakeCount}, ${input.now}, ${input.now}
+                )
+                ON CONFLICT (run_id, heartbeat_id) DO UPDATE SET
+                  assignment_id = excluded.assignment_id,
+                  dispatch_id = excluded.dispatch_id,
+                  cron = excluded.cron,
+                  prompt = excluded.prompt,
+                  status = excluded.status,
+                  expires_at = excluded.expires_at,
+                  max_wakes = excluded.max_wakes,
+                  wake_count = excluded.wake_count,
+                  updated_at = excluded.updated_at
+              `,
+            { discard: true },
+          ),
+        )
+        .pipe(Effect.mapError(mapError("upsertHeartbeats")), Effect.asVoid);
+    }),
+
+    listSchedules: Effect.fn("CommanderAssignmentStore.listSchedules")(function (runId) {
+      return sql`
+        SELECT
+          schedule_id AS "id",
+          cron,
+          enabled,
+          next_run_id AS "nextRunId",
+          status,
+          archive_on_finish AS "archiveOnFinish"
+        FROM commander_schedules
+        WHERE run_id = ${runId}
+        ORDER BY schedule_id
+      `.pipe(
+        Effect.map((rows) =>
+          (
+            rows as ReadonlyArray<{
+              readonly id: string;
+              readonly cron: string;
+              readonly enabled: number;
+              readonly nextRunId: string;
+              readonly status: OrchestratorMcpCommanderSchedule["status"];
+              readonly archiveOnFinish: number;
+            }>
+          ).map((row) => ({
+            id: row.id,
+            cron: row.cron,
+            enabled: row.enabled === 1,
+            nextRunId: row.nextRunId,
+            status: row.status,
+            archiveOnFinish: row.archiveOnFinish === 1,
+          })),
+        ),
+        Effect.mapError(mapError("listSchedules")),
+      );
+    }),
+
+    listHeartbeats: Effect.fn("CommanderAssignmentStore.listHeartbeats")(function (runId) {
+      return sql`
+        SELECT
+          heartbeat_id AS "id",
+          assignment_id AS "assignmentId",
+          dispatch_id AS "dispatchId",
+          cron,
+          prompt,
+          status,
+          expires_at AS "expiresAt",
+          max_wakes AS "maxWakes",
+          wake_count AS "wakeCount"
+        FROM commander_heartbeats
+        WHERE run_id = ${runId}
+        ORDER BY heartbeat_id
+      `.pipe(
+        Effect.map((rows) =>
+          (
+            rows as ReadonlyArray<{
+              readonly id: string;
+              readonly assignmentId: string;
+              readonly dispatchId: string;
+              readonly cron: string;
+              readonly prompt: string;
+              readonly status: OrchestratorMcpCommanderHeartbeat["status"];
+              readonly expiresAt: string | null;
+              readonly maxWakes: number;
+              readonly wakeCount: number;
+            }>
+          ).map((row) => ({
+            id: row.id,
+            assignmentId: row.assignmentId,
+            dispatchId: row.dispatchId,
+            cron: row.cron,
+            prompt: row.prompt,
+            status: row.status,
+            ...(row.expiresAt === null ? {} : { expiresAt: row.expiresAt }),
+            maxWakes: row.maxWakes,
+            wakeCount: row.wakeCount,
+          })),
+        ),
+        Effect.mapError(mapError("listHeartbeats")),
+      );
+    }),
   });
 });
 

@@ -1180,6 +1180,63 @@ function pendingPermissionStates(
   });
 }
 
+function scheduleStates(
+  planInput: OrchestratorMcpCommanderPlanInput,
+): OrchestratorMcpCommanderPlanResult["schedules"] {
+  return (planInput.schedules ?? []).map((item) => {
+    const enabled = item.enabled ?? true;
+    return {
+      id: item.id,
+      cron: item.cron,
+      enabled,
+      nextRunId: `${planInput.runId ?? "planned"}:schedule:${item.id}:1`,
+      status:
+        item.maxRuns !== undefined && item.maxRuns <= 0
+          ? ("exhausted" as const)
+          : enabled
+            ? ("scheduled" as const)
+            : ("disabled" as const),
+      archiveOnFinish: item.archiveOnFinish ?? true,
+    };
+  });
+}
+
+function heartbeatStates(
+  planInput: OrchestratorMcpCommanderPlanInput,
+  assignments: ReadonlyArray<OrchestratorMcpCommanderAssignment>,
+): OrchestratorMcpCommanderPlanResult["heartbeats"] {
+  const byId = new Map(assignments.map((assignment) => [assignment.id, assignment]));
+  const states: Array<OrchestratorMcpCommanderPlanResult["heartbeats"][number]> = [];
+  for (const item of planInput.heartbeats ?? []) {
+    const assignment = byId.get(item.assignmentId);
+    if (assignment === undefined) continue;
+    const maxWakes = item.maxWakes ?? 12;
+    const wakeCount = item.wakeCount ?? 0;
+    const status =
+      item.dispatchId !== undefined && item.dispatchId !== assignment.dispatchId
+        ? ("rejected_stale_dispatch" as const)
+        : wakeCount >= maxWakes
+          ? ("exhausted" as const)
+          : item.expiresAt !== undefined &&
+              planInput.discoveryCapturedAt !== undefined &&
+              item.expiresAt <= planInput.discoveryCapturedAt
+            ? ("expired" as const)
+            : ("active" as const);
+    states.push({
+      id: item.id,
+      assignmentId: item.assignmentId,
+      dispatchId: item.dispatchId ?? assignment.dispatchId,
+      cron: item.cron,
+      prompt: item.prompt,
+      status,
+      ...(item.expiresAt === undefined ? {} : { expiresAt: item.expiresAt }),
+      maxWakes,
+      wakeCount,
+    });
+  }
+  return states;
+}
+
 function commanderInbox(input: {
   readonly planInput: OrchestratorMcpCommanderPlanInput;
   readonly assignments: ReadonlyArray<OrchestratorMcpCommanderAssignment>;
@@ -1755,6 +1812,15 @@ function sanitizePlanInput(
       ...item,
       reason: redactCommanderText(item.reason),
     })),
+    schedules: (planInput.schedules ?? []).map((item) => ({
+      ...item,
+      ...(item.goal === undefined ? {} : { goal: redactCommanderText(item.goal) }),
+      ...(item.prompt === undefined ? {} : { prompt: redactCommanderText(item.prompt) }),
+    })),
+    heartbeats: (planInput.heartbeats ?? []).map((item) => ({
+      ...item,
+      prompt: redactCommanderText(item.prompt),
+    })),
     knowledge: (planInput.knowledge ?? []).map((item) => ({
       ...item,
       label: redactCommanderText(item.label),
@@ -2053,6 +2119,8 @@ export function planCommander(input: {
       assignments,
       approvalState(planInput, input.capabilities),
     ),
+    schedules: scheduleStates(planInput),
+    heartbeats: heartbeatStates(planInput, assignments),
     decisionRouting,
     contextPack: planInput.contextPack ?? {},
     agentRoster: agentRoster(input.capabilities, planInput),

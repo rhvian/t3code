@@ -298,6 +298,12 @@ const handlers = {
       yield* store
         .recordPendingPermissions({ runId, pendingPermissions: plan.pendingPermissions, now })
         .pipe(Effect.mapError(storeFailure));
+      yield* store
+        .upsertSchedules({ runId, schedules: plan.schedules, now })
+        .pipe(Effect.mapError(storeFailure));
+      yield* store
+        .upsertHeartbeats({ runId, heartbeats: plan.heartbeats, now })
+        .pipe(Effect.mapError(storeFailure));
       for (const heartbeat of input.dispatchHeartbeats ?? []) {
         yield* store
           .recordHeartbeat({

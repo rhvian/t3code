@@ -367,6 +367,44 @@ it("records follow-up delivery and pending permission inbox state", () => {
   );
 });
 
+it("separates fresh-run schedules from same-assignment heartbeats", () => {
+  const plan = CommanderPlanner.planCommander({
+    planInput: {
+      runId: "run-schedule",
+      goal: "Fix the failing parser test",
+      discoveryCapturedAt: "2026-12-05T12:00:00.000Z",
+      schedules: [{ id: "nightly", cron: "0 2 * * *", archiveOnFinish: true }],
+      heartbeats: [
+        {
+          id: "fix-heartbeat",
+          assignmentId: "fix",
+          cron: "*/10 * * * *",
+          prompt: "Continue the same fix and report evidence.",
+          maxWakes: 3,
+          wakeCount: 1,
+        },
+        {
+          id: "stale-heartbeat",
+          assignmentId: "fix",
+          dispatchId: "dispatch:old",
+          cron: "*/10 * * * *",
+          prompt: "Old wake.",
+        },
+      ],
+    },
+    capabilities,
+  });
+
+  assert.equal(plan.schedules[0]?.nextRunId, "run-schedule:schedule:nightly:1");
+  assert.equal(plan.schedules[0]?.status, "scheduled");
+  assert.equal(plan.heartbeats[0]?.status, "active");
+  assert.equal(
+    plan.heartbeats[0]?.dispatchId,
+    plan.assignments.find((assignment) => assignment.id === "fix")?.dispatchId,
+  );
+  assert.equal(plan.heartbeats[1]?.status, "rejected_stale_dispatch");
+});
+
 it("creates a retry assignment after failed feedback and merges the prior graph", () => {
   const feedback = [
     {
