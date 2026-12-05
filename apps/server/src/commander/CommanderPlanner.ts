@@ -30,6 +30,18 @@ interface AgentCandidate {
   readonly provider: OrchestratorMcpProviderCapability;
   readonly modelId: string;
   readonly modelLabel: string | undefined;
+  readonly modelOptions: ReadonlyArray<{
+    readonly id: string;
+    readonly values: ReadonlyArray<string | boolean>;
+  }>;
+  readonly profileId?: string;
+  readonly profileName?: string;
+  readonly profileNotes?: string;
+  readonly systemPrompt?: string;
+  readonly modeId?: string;
+  readonly thinkingOptionId?: string;
+  readonly featureValues: ReadonlyArray<{ readonly id: string; readonly value: string | boolean }>;
+  readonly usageReportIds: ReadonlyArray<string>;
   readonly capabilities: ReadonlyArray<string>;
   readonly disabledKinds: ReadonlyArray<OrchestratorMcpCommanderTaskKind>;
   readonly available: boolean;
@@ -417,6 +429,20 @@ function candidates(
         provider,
         modelId: model.id,
         modelLabel: model.label,
+        modelOptions: (model.options ?? []).map((option) => ({
+          id: option.id,
+          values: [...option.values],
+        })),
+        ...(profile?.profileId === undefined ? {} : { profileId: profile.profileId }),
+        ...(profile?.name === undefined ? {} : { profileName: profile.name }),
+        ...(profile?.notes === undefined ? {} : { profileNotes: profile.notes }),
+        ...(profile?.systemPrompt === undefined ? {} : { systemPrompt: profile.systemPrompt }),
+        ...(profile?.modeId === undefined ? {} : { modeId: profile.modeId }),
+        ...(profile?.thinkingOptionId === undefined
+          ? {}
+          : { thinkingOptionId: profile.thinkingOptionId }),
+        featureValues: [...(profile?.featureValues ?? [])],
+        usageReportIds: [...(profile?.usageReportIds ?? [])],
         capabilities: [...(profile?.capabilities ?? [])],
         disabledKinds: [...(profile?.disabledKinds ?? [])],
         available,
@@ -455,6 +481,16 @@ function agentRoster(
         item.model === candidate.modelId,
     );
     return {
+      ...(candidate.profileId === undefined ? {} : { profileId: candidate.profileId }),
+      ...(candidate.profileName === undefined ? {} : { profileName: candidate.profileName }),
+      ...(candidate.profileNotes === undefined ? {} : { profileNotes: candidate.profileNotes }),
+      ...(candidate.systemPrompt === undefined ? {} : { systemPrompt: candidate.systemPrompt }),
+      ...(candidate.modeId === undefined ? {} : { modeId: candidate.modeId }),
+      ...(candidate.thinkingOptionId === undefined
+        ? {}
+        : { thinkingOptionId: candidate.thinkingOptionId }),
+      featureValues: [...candidate.featureValues],
+      usageReportIds: [...candidate.usageReportIds],
       providerInstanceId: candidate.provider.providerInstanceId,
       driverKind: candidate.provider.driverKind,
       displayName: candidate.provider.displayName,
@@ -574,6 +610,13 @@ function scoreCandidate(
     scopeTerms.includes(scope.toLowerCase()),
   ).length;
   score += Math.min(20, scopeMatches * 10);
+  const profileText =
+    `${candidate.profileName ?? ""} ${candidate.profileNotes ?? ""}`.toLowerCase();
+  if (profileText.length > 0) {
+    if (profileText.includes(kind)) score += 18;
+    if (relatedTags[kind].some((tag) => profileText.includes(tag))) score += 10;
+    if (scopeTerms.some((term) => term.length > 2 && profileText.includes(term))) score += 6;
+  }
   const requestedEffort = requestedEffortFor(kind, risk);
   const effort = effectiveEffortFor(candidate, requestedEffort);
   if (effort.declared && !effort.downgraded) score += 4;
@@ -702,23 +745,77 @@ function chooseAgent(input: {
     candidate.load === undefined && candidate.queueDepth === undefined
       ? "load not declared"
       : `load ${candidate.load ?? "unknown"}, queue ${candidate.queueDepth ?? 0}`;
+  const runtimeModes = candidate.provider.runtimeModes ?? [];
+  const requestedModeId = candidate.modeId;
+  const effectiveModeId =
+    requestedModeId === undefined
+      ? undefined
+      : runtimeModes.length === 0 || runtimeModes.some((mode) => mode === requestedModeId)
+        ? requestedModeId
+        : input.capabilities.runtimeMode;
+  const modeDowngraded =
+    requestedModeId !== undefined &&
+    effectiveModeId !== undefined &&
+    effectiveModeId !== requestedModeId;
+  const thinkingOption =
+    candidate.thinkingOptionId === undefined
+      ? undefined
+      : candidate.modelOptions.find((option) => option.id === candidate.thinkingOptionId);
+  const thinkingOptionId =
+    thinkingOption !== undefined && thinkingOption.values.includes(effort.effective)
+      ? thinkingOption.id
+      : candidate.effortOptionId;
+  const supportedFeatures = candidate.featureValues.filter((feature) => {
+    const option = candidate.modelOptions.find((item) => item.id === feature.id);
+    return option !== undefined && option.values.includes(feature.value);
+  });
+  const optionById = new Map<string, { readonly id: string; readonly value: string | boolean }>();
+  for (const feature of supportedFeatures) optionById.set(feature.id, feature);
+  if (thinkingOptionId !== undefined) {
+    optionById.set(thinkingOptionId, { id: thinkingOptionId, value: effort.effective });
+  }
+  const options = [...optionById.values()];
+  const profileText =
+    `${candidate.profileName ?? ""} ${candidate.profileNotes ?? ""}`.toLowerCase();
+  const profileMatches =
+    candidate.profileId !== undefined &&
+    (profileText.includes(input.kind) || candidate.capabilities.includes(input.kind));
+  const fallbackReason =
+    candidate.profileId === undefined
+      ? "No agent profile matched this provider/model; commander used capability and performance scoring."
+      : profileMatches
+        ? undefined
+        : "Selected profile did not declare this task kind in notes or capabilities; commander kept it only because its overall score won.";
+  const profileNote =
+    candidate.profileId === undefined
+      ? "no profile"
+      : `profile ${candidate.profileName ?? candidate.profileId}${profileMatches ? " matched" : " fallback"}`;
   return {
     score: chosen.score,
     margin,
     source,
     contextHash: input.contextHash,
     agent: {
+      ...(candidate.profileId === undefined ? {} : { profileId: candidate.profileId }),
+      ...(candidate.profileName === undefined ? {} : { profileName: candidate.profileName }),
+      ...(candidate.profileNotes === undefined ? {} : { profileNotes: candidate.profileNotes }),
+      ...(candidate.systemPrompt === undefined ? {} : { systemPrompt: candidate.systemPrompt }),
+      ...(requestedModeId === undefined ? {} : { requestedModeId }),
+      ...(effectiveModeId === undefined ? {} : { effectiveModeId }),
+      ...(requestedModeId === undefined ? {} : { modeDowngraded }),
+      ...(thinkingOptionId === undefined ? {} : { thinkingOptionId }),
+      featureValues: supportedFeatures,
+      usageReportIds: [...candidate.usageReportIds],
+      ...(fallbackReason === undefined ? {} : { fallbackReason }),
       providerInstanceId: candidate.provider.providerInstanceId,
       driverKind: candidate.provider.driverKind,
       displayName: candidate.provider.displayName,
       model: candidate.modelId,
-      reason: `Score ${chosen.score} for ${input.kind} work from capability tags, scope match, ${loadNote}, effort ${requestedEffort}->${effort.effective}${effort.downgraded ? " (host downgrade)" : ""}, and recorded agent performance; routing source ${source}, margin ${margin}.`,
+      reason: `Score ${chosen.score} for ${input.kind} work from capability tags, scope match, ${profileNote}, ${loadNote}, effort ${requestedEffort}->${effort.effective}${effort.downgraded ? " (host downgrade)" : ""}${modeDowngraded ? `, mode ${requestedModeId}->${effectiveModeId} (host downgrade)` : ""}, and recorded agent performance; routing source ${source}, margin ${margin}.`,
       requestedEffort,
       effectiveEffort: effort.effective,
       effortDowngraded: effort.downgraded,
-      ...(candidate.effortOptionId === undefined
-        ? {}
-        : { options: [{ id: candidate.effortOptionId, value: effort.effective }] }),
+      ...(options.length === 0 ? {} : { options }),
     },
   };
 }
@@ -1062,6 +1159,12 @@ function buildPrompt(input: {
     `Goal:\n${input.planInput.goal}`,
     `Assignment: ${input.template.title}\n${input.template.objective}`,
     `Assigned agent: ${input.agent.driverKind}/${input.agent.model}. ${input.agent.reason}`,
+    ...(input.agent.systemPrompt === undefined
+      ? []
+      : [`Profile system prompt:\n${input.agent.systemPrompt}`]),
+    ...(input.agent.profileNotes === undefined
+      ? []
+      : [`Profile selection notes:\n${input.agent.profileNotes}`]),
     agentSpecificBrief(input.template, input.agent),
     `Worker contract:\n- Completion: ${contract.completion}\n- Ask: ${contract.ask}\n- Heartbeat: ${contract.heartbeat}\n- Evidence:\n${bulletList(contract.evidence)}`,
   ];
@@ -1342,6 +1445,24 @@ function sanitizePlanInput(
     })),
     agentProfiles: (planInput.agentProfiles ?? []).map((profile) => ({
       ...profile,
+      ...(profile.profileId === undefined
+        ? {}
+        : { profileId: redactCommanderText(profile.profileId) }),
+      ...(profile.name === undefined ? {} : { name: redactCommanderText(profile.name) }),
+      ...(profile.notes === undefined ? {} : { notes: redactCommanderText(profile.notes) }),
+      ...(profile.systemPrompt === undefined
+        ? {}
+        : { systemPrompt: redactCommanderText(profile.systemPrompt) }),
+      ...(profile.modeId === undefined ? {} : { modeId: redactCommanderText(profile.modeId) }),
+      ...(profile.thinkingOptionId === undefined
+        ? {}
+        : { thinkingOptionId: redactCommanderText(profile.thinkingOptionId) }),
+      featureValues: (profile.featureValues ?? []).map((feature) => ({
+        id: redactCommanderText(feature.id),
+        value:
+          typeof feature.value === "string" ? redactCommanderText(feature.value) : feature.value,
+      })),
+      usageReportIds: [...redactCommanderStrings(profile.usageReportIds)],
       capabilities: [...redactCommanderStrings(profile.capabilities)],
       scopes: [...redactCommanderStrings(profile.scopes)],
       ...(profile.unavailableReason === undefined

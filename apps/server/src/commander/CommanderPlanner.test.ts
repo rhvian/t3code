@@ -207,6 +207,59 @@ it("selects effort and avoids overloaded agents", () => {
   assert.deepEqual(codexFix?.agent.options, [{ id: "reasoningEffort", value: "high" }]);
 });
 
+it("uses agent profile notes and launch settings when assigning work", () => {
+  const plan = CommanderPlanner.planCommander({
+    planInput: {
+      goal: "Fix the failing parser test",
+      risk: "high",
+      agentProfiles: [
+        {
+          profileId: "parser-implementer",
+          name: "Parser implementer",
+          notes: "Use for implementation parser fixes with tight patches.",
+          systemPrompt: "Prefer the smallest parser patch and prove it with the failing test.",
+          modeId: "approval-required",
+          thinkingOptionId: "reasoningEffort",
+          featureValues: [{ id: "reasoningEffort", value: "low" }],
+          usageReportIds: ["codex-local"],
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          model: "gpt-5",
+          capabilities: ["implementation"],
+          scopes: ["parser"],
+        },
+        {
+          profileId: "independent-reviewer",
+          name: "Independent reviewer",
+          notes: "Use for review work after verification evidence exists.",
+          systemPrompt: "Review independently and cite file evidence.",
+          providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+          model: "opus",
+          capabilities: ["review"],
+        },
+      ],
+    },
+    capabilities,
+  });
+
+  const fix = plan.assignments.find((assignment) => assignment.id === "fix");
+  assert.equal(fix?.agent.profileId, "parser-implementer");
+  assert.equal(fix?.agent.profileName, "Parser implementer");
+  assert.equal(fix?.agent.effectiveModeId, "approval-required");
+  assert.equal(fix?.agent.modeDowngraded, false);
+  assert.deepEqual(fix?.agent.options, [{ id: "reasoningEffort", value: "high" }]);
+  assert.include(fix?.prompt ?? "", "Profile system prompt:");
+  assert.include(fix?.prompt ?? "", "smallest parser patch");
+  assert.equal(fix?.agent.fallbackReason, undefined);
+
+  const review = plan.assignments.find((assignment) => assignment.id === "review");
+  assert.equal(review?.agent.profileId, "independent-reviewer");
+  assert.include(review?.prompt ?? "", "Review independently");
+  assert.equal(
+    plan.agentRoster.find((entry) => entry.profileId === "parser-implementer")?.profileNotes,
+    "Use for implementation parser fixes with tight patches.",
+  );
+});
+
 it("creates a retry assignment after failed feedback and merges the prior graph", () => {
   const feedback = [
     {

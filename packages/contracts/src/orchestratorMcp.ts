@@ -844,6 +844,14 @@ export const OrchestratorMcpCommanderContextPack = Schema.Struct({
 export type OrchestratorMcpCommanderContextPack = typeof OrchestratorMcpCommanderContextPack.Type;
 
 export const OrchestratorMcpCommanderAgentProfile = Schema.Struct({
+  profileId: Schema.optional(Schema.String),
+  name: Schema.optional(Schema.String),
+  notes: Schema.optional(Schema.String),
+  systemPrompt: Schema.optional(Schema.String),
+  modeId: Schema.optional(Schema.String),
+  thinkingOptionId: Schema.optional(Schema.String),
+  featureValues: Schema.optional(Schema.Array(ProviderOptionSelection)),
+  usageReportIds: Schema.optional(Schema.Array(Schema.String)),
   providerInstanceId: ProviderInstanceId,
   model: Schema.optional(Schema.String),
   capabilities: Schema.optional(Schema.Array(Schema.String)),
@@ -861,6 +869,14 @@ export const OrchestratorMcpCommanderAgentProfile = Schema.Struct({
 export type OrchestratorMcpCommanderAgentProfile = typeof OrchestratorMcpCommanderAgentProfile.Type;
 
 export const OrchestratorMcpCommanderAgentRosterEntry = Schema.Struct({
+  profileId: Schema.optional(Schema.String),
+  profileName: Schema.optional(Schema.String),
+  profileNotes: Schema.optional(Schema.String),
+  systemPrompt: Schema.optional(Schema.String),
+  modeId: Schema.optional(Schema.String),
+  thinkingOptionId: Schema.optional(Schema.String),
+  featureValues: Schema.optional(Schema.Array(ProviderOptionSelection)),
+  usageReportIds: Schema.optional(Schema.Array(Schema.String)),
   providerInstanceId: ProviderInstanceId,
   driverKind: ProviderDriverKind,
   displayName: Schema.NullOr(Schema.String),
@@ -997,6 +1013,17 @@ export const OrchestratorMcpCommanderPlanInput = Schema.Struct({
 export type OrchestratorMcpCommanderPlanInput = typeof OrchestratorMcpCommanderPlanInput.Type;
 
 export const OrchestratorMcpCommanderAgent = Schema.Struct({
+  profileId: Schema.optional(Schema.String),
+  profileName: Schema.optional(Schema.String),
+  profileNotes: Schema.optional(Schema.String),
+  systemPrompt: Schema.optional(Schema.String),
+  requestedModeId: Schema.optional(Schema.String),
+  effectiveModeId: Schema.optional(Schema.String),
+  modeDowngraded: Schema.optional(Schema.Boolean),
+  thinkingOptionId: Schema.optional(Schema.String),
+  featureValues: Schema.optional(Schema.Array(ProviderOptionSelection)),
+  usageReportIds: Schema.optional(Schema.Array(Schema.String)),
+  fallbackReason: Schema.optional(Schema.String),
   providerInstanceId: ProviderInstanceId,
   driverKind: ProviderDriverKind,
   displayName: Schema.NullOr(Schema.String),
