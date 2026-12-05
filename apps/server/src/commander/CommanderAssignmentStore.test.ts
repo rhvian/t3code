@@ -134,6 +134,39 @@ layer("CommanderAssignmentStore", (it) => {
       assert.equal(heartbeat[0]?.heartbeatAt, "2026-12-03T00:05:00.000Z");
       assert.equal(heartbeat[0]?.summary, "Still reproducing.");
 
+      yield* store.recordFollowUps({
+        runId: "run-1",
+        followUps: [
+          {
+            assignmentId: "recon",
+            dispatchId: "dispatch:run-1:recon:1",
+            deliveryMode: "steer",
+            deliveryOutcome: "steered",
+            prompt: "Check empty input first.",
+          },
+        ],
+        now,
+      });
+      yield* store.recordPendingPermissions({
+        runId: "run-1",
+        pendingPermissions: [
+          {
+            assignmentId: "recon",
+            dispatchId: "dispatch:run-1:recon:1",
+            requestedLevel: "full-access",
+            effectiveLevel: "approval-required",
+            reason: "Needs approval.",
+            status: "above_cap",
+          },
+        ],
+        now,
+      });
+      const followUpState = yield* store.listAssignments("run-1");
+      assert.equal(followUpState[0]?.deliveryMode, "steer");
+      assert.equal(followUpState[0]?.deliveryOutcome, "steered");
+      assert.equal(followUpState[0]?.permissionState, "above_cap");
+      assert.equal(followUpState[0]?.status, "blocked");
+
       yield* store.recordFeedback({
         runId: "run-1",
         feedback: [
@@ -148,7 +181,7 @@ layer("CommanderAssignmentStore", (it) => {
         now,
       });
       const staleRejected = yield* store.listAssignments("run-1");
-      assert.equal(staleRejected[0]?.status, "dispatched");
+      assert.equal(staleRejected[0]?.status, "blocked");
       assert.equal(staleRejected[0]?.summary, "Still reproducing.");
 
       yield* store.recordFeedback({

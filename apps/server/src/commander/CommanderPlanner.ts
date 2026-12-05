@@ -1025,7 +1025,11 @@ function stalledAssignments(
     byAssignment.set(item.assignmentId, items);
   }
   const stalled: Array<OrchestratorMcpCommanderPlanResult["stalled"][number]> = [];
+  const permissionWaiting = new Set(
+    (planInput.pendingPermissions ?? []).map((item) => item.assignmentId),
+  );
   for (const [assignmentId, items] of byAssignment) {
+    if (permissionWaiting.has(assignmentId)) continue;
     const latest = items[items.length - 1];
     if (latest === undefined || waitingStatuses.has(latest.status.toLowerCase())) continue;
     const externalReceipt = items
@@ -1103,11 +1107,85 @@ function decisionGates(
   return [...gates.values()];
 }
 
+function followUpStates(
+  planInput: OrchestratorMcpCommanderPlanInput,
+  assignments: ReadonlyArray<OrchestratorMcpCommanderAssignment>,
+): OrchestratorMcpCommanderPlanResult["followUps"] {
+  const byId = new Map(assignments.map((assignment) => [assignment.id, assignment]));
+  const states: Array<OrchestratorMcpCommanderPlanResult["followUps"][number]> = [];
+  for (const item of planInput.followUps ?? []) {
+    const assignment = byId.get(item.assignmentId);
+    if (assignment === undefined) continue;
+    const deliveryMode = item.deliveryMode ?? "queue";
+    if (item.dispatchId !== undefined && item.dispatchId !== assignment.dispatchId) {
+      states.push({
+        assignmentId: item.assignmentId,
+        dispatchId: item.dispatchId,
+        deliveryMode,
+        deliveryOutcome: "rejected_stale_dispatch",
+        prompt: item.prompt,
+      });
+      continue;
+    }
+    const replacement = byId.get(`${item.assignmentId}-followup-1`);
+    const deliveryOutcome =
+      deliveryMode === "queue"
+        ? ("queued" as const)
+        : deliveryMode === "steer"
+          ? ("steered" as const)
+          : deliveryMode === "interrupt"
+            ? ("interrupted" as const)
+            : ("restarted" as const);
+    states.push({
+      assignmentId: item.assignmentId,
+      dispatchId:
+        (deliveryMode === "interrupt" || deliveryMode === "restart") && replacement !== undefined
+          ? replacement.dispatchId
+          : assignment.dispatchId,
+      deliveryMode,
+      deliveryOutcome,
+      prompt: item.prompt,
+      ...((deliveryMode === "interrupt" || deliveryMode === "restart") && replacement !== undefined
+        ? { supersedes: item.assignmentId }
+        : {}),
+    });
+  }
+  return states;
+}
+
+function pendingPermissionStates(
+  planInput: OrchestratorMcpCommanderPlanInput,
+  assignments: ReadonlyArray<OrchestratorMcpCommanderAssignment>,
+  approval: OrchestratorMcpCommanderPlanResult["approval"],
+): OrchestratorMcpCommanderPlanResult["pendingPermissions"] {
+  const byId = new Map(assignments.map((assignment) => [assignment.id, assignment]));
+  return (planInput.pendingPermissions ?? []).flatMap((item) => {
+    const assignment = byId.get(item.assignmentId);
+    if (assignment === undefined) return [];
+    const effectiveLevel = item.effectiveLevel ?? approval.effectiveLevel;
+    return [
+      {
+        assignmentId: item.assignmentId,
+        dispatchId: item.dispatchId ?? assignment.dispatchId,
+        requestedLevel: item.requestedLevel,
+        effectiveLevel,
+        reason: item.reason,
+        ...(item.expiresAt === undefined ? {} : { expiresAt: item.expiresAt }),
+        status:
+          runtimeRank[item.requestedLevel] > runtimeRank[effectiveLevel]
+            ? ("above_cap" as const)
+            : ("waiting" as const),
+      },
+    ];
+  });
+}
+
 function commanderInbox(input: {
   readonly planInput: OrchestratorMcpCommanderPlanInput;
   readonly assignments: ReadonlyArray<OrchestratorMcpCommanderAssignment>;
   readonly gates: OrchestratorMcpCommanderPlanResult["decisionGates"];
   readonly stalled: OrchestratorMcpCommanderPlanResult["stalled"];
+  readonly approval: OrchestratorMcpCommanderPlanResult["approval"];
 }): OrchestratorMcpCommanderPlanResult["inbox"] {
   const inbox: Array<OrchestratorMcpCommanderPlanResult["inbox"][number]> = [];
   for (const gate of input.gates) {
@@ -1119,6 +1197,21 @@ function commanderInbox(input: {
       options: [...gate.options],
       impact: "决定前，这个 assignment 和依赖它的后续工作不会继续派发。",
       defaultAction: "按 commander 默认方案继续",
+    });
+  }
+  for (const permission of pendingPermissionStates(
+    input.planInput,
+    input.assignments,
+    input.approval,
+  )) {
+    inbox.push({
+      assignmentId: permission.assignmentId,
+      status: "permission_waiting",
+      question: `这个 assignment 正在等待权限：${permission.reason}`,
+      options: ["等待用户批准", "按更低权限继续", "停止这一支"],
+      impact: "权限等待不计入停滞；批准前，这个 assignment 不会继续派发。",
+      defaultAction:
+        permission.status === "above_cap" ? "等待用户批准，不能自动批准" : "等待宿主批准",
     });
   }
   const kindById = new Map(input.assignments.map((assignment) => [assignment.id, assignment.kind]));
@@ -1221,6 +1314,27 @@ function templatesWithRetries(
     ),
   }));
   const baseIds = new Set(base.map((template) => template.id));
+  const followUpTemplates = (planInput.followUps ?? []).flatMap((item) => {
+    if (item.deliveryMode !== "interrupt" && item.deliveryMode !== "restart") return [];
+    const template = base.find((candidate) => candidate.id === item.assignmentId);
+    if (template === undefined || retryIdByOriginal.has(template.id)) return [];
+    const followUpId = `${template.id}-followup-1`;
+    retryIdByOriginal.set(template.id, followUpId);
+    return [
+      {
+        ...template,
+        id: followUpId,
+        title: `Follow-up: ${template.title}`,
+        attempt: 2,
+        supersedes: template.id,
+        objective: `${template.objective} Commander follow-up (${item.deliveryMode}): ${item.prompt} The previous dispatch is superseded; do not inherit its evidence coverage.`,
+        acceptance: [
+          ...template.acceptance,
+          "The follow-up prompt is addressed with fresh evidence for the new dispatch.",
+        ],
+      } satisfies TaskTemplate,
+    ];
+  });
   const diffTemplates = (planInput.diffFeedback ?? []).map((item, index) => {
     const lineRange =
       item.lineStart === undefined
@@ -1243,7 +1357,13 @@ function templatesWithRetries(
       verification: ["Run targeted tests or checks for the named file and line range."],
     } satisfies TaskTemplate;
   });
-  return [...rewritten, ...retries, ...diffTemplates];
+  const rewrittenFollowUps = rewritten.map((template) => ({
+    ...template,
+    dependsOn: template.dependsOn.map(
+      (dependency) => retryIdByOriginal.get(dependency) ?? dependency,
+    ),
+  }));
+  return [...rewrittenFollowUps, ...retries, ...followUpTemplates, ...diffTemplates];
 }
 
 function bulletList(items: ReadonlyArray<string>): string {
@@ -1426,13 +1546,15 @@ export function readyAssignments(
   const openGates = new Set(
     plan.decisionGates.filter((gate) => gate.status === "open").map((gate) => gate.assignmentId),
   );
+  const permissionWaiting = new Set(plan.pendingPermissions.map((item) => item.assignmentId));
   return plan.assignments
     .filter(
       (assignment) =>
         !completed.has(assignment.id) &&
         !superseded.has(assignment.id) &&
         !stalled.has(assignment.id) &&
-        !openGates.has(assignment.id),
+        !openGates.has(assignment.id) &&
+        !permissionWaiting.has(assignment.id),
     )
     .filter((assignment) => assignment.dependsOn.every((dependency) => completed.has(dependency)))
     .slice(0, limit);
@@ -1624,6 +1746,14 @@ function sanitizePlanInput(
     decisionResolutions: (planInput.decisionResolutions ?? []).map((item) => ({
       ...item,
       resolution: redactCommanderText(item.resolution),
+    })),
+    followUps: (planInput.followUps ?? []).map((item) => ({
+      ...item,
+      prompt: redactCommanderText(item.prompt),
+    })),
+    pendingPermissions: (planInput.pendingPermissions ?? []).map((item) => ({
+      ...item,
+      reason: redactCommanderText(item.reason),
     })),
     knowledge: (planInput.knowledge ?? []).map((item) => ({
       ...item,
@@ -1915,7 +2045,14 @@ export function planCommander(input: {
       assignments,
       gates: decisionGates(planInput),
       stalled: stalledAssignments(planInput),
+      approval: approvalState(planInput, input.capabilities),
     }),
+    followUps: followUpStates(planInput, assignments),
+    pendingPermissions: pendingPermissionStates(
+      planInput,
+      assignments,
+      approvalState(planInput, input.capabilities),
+    ),
     decisionRouting,
     contextPack: planInput.contextPack ?? {},
     agentRoster: agentRoster(input.capabilities, planInput),

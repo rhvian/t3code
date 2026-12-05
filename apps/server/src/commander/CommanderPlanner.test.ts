@@ -323,6 +323,50 @@ it("carries workspace metadata and archive policy", () => {
   assert.include(retained.workspace.retainReason ?? "", "archiveOnFinish");
 });
 
+it("records follow-up delivery and pending permission inbox state", () => {
+  const plan = CommanderPlanner.planCommander({
+    planInput: {
+      goal: "Fix the failing parser test",
+      followUps: [
+        { assignmentId: "recon", prompt: "Check empty input first.", deliveryMode: "steer" },
+        {
+          assignmentId: "fix",
+          prompt: "Restart with the narrower patch.",
+          deliveryMode: "interrupt",
+        },
+      ],
+      pendingPermissions: [
+        {
+          assignmentId: "verify",
+          requestedLevel: "full-access",
+          effectiveLevel: "approval-required",
+          reason: "Needs approval to run the full suite.",
+        },
+      ],
+    },
+    capabilities,
+  });
+
+  assert.equal(plan.followUps[0]?.deliveryOutcome, "steered");
+  assert.equal(plan.followUps[1]?.deliveryOutcome, "interrupted");
+  assert.equal(plan.followUps[1]?.supersedes, "fix");
+  assert.equal(
+    plan.assignments.find((assignment) => assignment.id === "fix-followup-1")?.supersedes,
+    "fix",
+  );
+  assert.equal(plan.pendingPermissions[0]?.status, "above_cap");
+  assert.equal(
+    plan.inbox.find((item) => item.assignmentId === "verify")?.status,
+    "permission_waiting",
+  );
+  assert.equal(
+    CommanderPlanner.readyAssignments(plan, new Set(["recon", "fix-followup-1"]), 3).some(
+      (assignment) => assignment.id === "verify",
+    ),
+    false,
+  );
+});
+
 it("creates a retry assignment after failed feedback and merges the prior graph", () => {
   const feedback = [
     {

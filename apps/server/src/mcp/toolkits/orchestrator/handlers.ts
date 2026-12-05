@@ -147,6 +147,10 @@ const toAssignmentState = (
   ...(record.workspaceId === undefined ? {} : { workspaceId: record.workspaceId }),
   workspaceArchivePolicy: record.workspaceArchivePolicy,
   workspaceState: record.workspaceState,
+  ...(record.deliveryMode === undefined ? {} : { deliveryMode: record.deliveryMode }),
+  ...(record.deliveryOutcome === undefined ? {} : { deliveryOutcome: record.deliveryOutcome }),
+  ...(record.permissionState === undefined ? {} : { permissionState: record.permissionState }),
+  ...(record.permissionReason === undefined ? {} : { permissionReason: record.permissionReason }),
 });
 
 const storeFailure = (error: CommanderAssignmentStore.CommanderAssignmentStoreError) =>
@@ -216,6 +220,26 @@ const handlers = {
               assignment.workspace.archivePolicy === "archive_on_completion"
                 ? "archived"
                 : "retained",
+            ...(plan.followUps.find((item) => item.assignmentId === assignment.id) === undefined
+              ? {}
+              : {
+                  deliveryMode: plan.followUps.find((item) => item.assignmentId === assignment.id)
+                    ?.deliveryMode,
+                  deliveryOutcome: plan.followUps.find(
+                    (item) => item.assignmentId === assignment.id,
+                  )?.deliveryOutcome,
+                }),
+            ...(plan.pendingPermissions.find((item) => item.assignmentId === assignment.id) ===
+            undefined
+              ? {}
+              : {
+                  permissionState: plan.pendingPermissions.find(
+                    (item) => item.assignmentId === assignment.id,
+                  )?.status,
+                  permissionReason: plan.pendingPermissions.find(
+                    (item) => item.assignmentId === assignment.id,
+                  )?.reason,
+                }),
           })),
           dispatched: [],
           deferred: ready.map((assignment) => assignment.id),
@@ -268,6 +292,12 @@ const handlers = {
       yield* store
         .markStalled({ runId, stalled: plan.stalled, now })
         .pipe(Effect.mapError(storeFailure));
+      yield* store
+        .recordFollowUps({ runId, followUps: plan.followUps, now })
+        .pipe(Effect.mapError(storeFailure));
+      yield* store
+        .recordPendingPermissions({ runId, pendingPermissions: plan.pendingPermissions, now })
+        .pipe(Effect.mapError(storeFailure));
       for (const heartbeat of input.dispatchHeartbeats ?? []) {
         yield* store
           .recordHeartbeat({
@@ -310,6 +340,7 @@ const handlers = {
       const remainingDispatches = Math.max(0, plan.budget.maxDispatches - dispatchedBefore);
       const ready = CommanderPlanner.readyAssignments(plan, completed, input.maxParallel)
         .filter((assignment) => storedById.get(assignment.id)?.status !== "stalled")
+        .filter((assignment) => storedById.get(assignment.id)?.permissionState === undefined)
         .slice(0, remainingDispatches);
       const dispatchedResults: Array<OrchestratorMcpCommanderDispatchResult["dispatched"][number]> =
         [];

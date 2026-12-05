@@ -4,6 +4,8 @@ import type {
   OrchestratorMcpCommanderAssignment,
   OrchestratorMcpCommanderExternalAction,
   OrchestratorMcpCommanderFeedback,
+  OrchestratorMcpCommanderFollowUp,
+  OrchestratorMcpCommanderPendingPermission,
   OrchestratorMcpCommanderTaskKind,
   OrchestratorMcpTaskRole,
 } from "@t3tools/contracts";
@@ -59,6 +61,10 @@ export interface CommanderAssignmentRecord {
   readonly workspaceId?: string;
   readonly workspaceArchivePolicy: string;
   readonly workspaceState: string;
+  readonly deliveryMode?: string;
+  readonly deliveryOutcome?: string;
+  readonly permissionState?: string;
+  readonly permissionReason?: string;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
@@ -98,6 +104,10 @@ const AssignmentDbRow = Schema.Struct({
   workspaceId: Schema.NullOr(Schema.String),
   workspaceArchivePolicy: Schema.String,
   workspaceState: Schema.String,
+  deliveryMode: Schema.NullOr(Schema.String),
+  deliveryOutcome: Schema.NullOr(Schema.String),
+  permissionState: Schema.NullOr(Schema.String),
+  permissionReason: Schema.NullOr(Schema.String),
   createdAt: Schema.String,
   updatedAt: Schema.String,
 });
@@ -139,6 +149,10 @@ const toRecord = (row: typeof AssignmentDbRow.Type): CommanderAssignmentRecord =
   ...(row.workspaceId === null ? {} : { workspaceId: row.workspaceId }),
   workspaceArchivePolicy: row.workspaceArchivePolicy,
   workspaceState: row.workspaceState,
+  ...(row.deliveryMode === null ? {} : { deliveryMode: row.deliveryMode }),
+  ...(row.deliveryOutcome === null ? {} : { deliveryOutcome: row.deliveryOutcome }),
+  ...(row.permissionState === null ? {} : { permissionState: row.permissionState }),
+  ...(row.permissionReason === null ? {} : { permissionReason: row.permissionReason }),
   createdAt: row.createdAt,
   updatedAt: row.updatedAt,
 });
@@ -270,6 +284,16 @@ export class CommanderAssignmentStore extends Context.Service<
       }>;
       readonly now: string;
     }) => Effect.Effect<void, CommanderAssignmentStoreError>;
+    readonly recordFollowUps: (input: {
+      readonly runId: string;
+      readonly followUps: ReadonlyArray<OrchestratorMcpCommanderFollowUp>;
+      readonly now: string;
+    }) => Effect.Effect<void, CommanderAssignmentStoreError>;
+    readonly recordPendingPermissions: (input: {
+      readonly runId: string;
+      readonly pendingPermissions: ReadonlyArray<OrchestratorMcpCommanderPendingPermission>;
+      readonly now: string;
+    }) => Effect.Effect<void, CommanderAssignmentStoreError>;
   }
 >()("t3/commander/CommanderAssignmentStore") {}
 
@@ -315,6 +339,10 @@ const make = Effect.gen(function* () {
         workspace_id AS "workspaceId",
         workspace_archive_policy AS "workspaceArchivePolicy",
         workspace_state AS "workspaceState",
+        delivery_mode AS "deliveryMode",
+        delivery_outcome AS "deliveryOutcome",
+        permission_state AS "permissionState",
+        permission_reason AS "permissionReason",
         created_at AS "createdAt",
         updated_at AS "updatedAt"
       FROM commander_assignments
@@ -715,6 +743,91 @@ const make = Effect.gen(function* () {
         )
         .pipe(Effect.mapError(mapError("markStalled")), Effect.asVoid);
     }),
+
+    recordFollowUps: Effect.fn("CommanderAssignmentStore.recordFollowUps")(function (input) {
+      return sql
+        .withTransaction(
+          Effect.forEach(
+            input.followUps,
+            (item) =>
+              Effect.gen(function* () {
+                if (item.deliveryOutcome === "rejected_stale_dispatch") {
+                  yield* event({
+                    runId: input.runId,
+                    assignmentId: item.assignmentId,
+                    eventType: "followup_rejected_stale_dispatch",
+                    detail: item.prompt,
+                    now: input.now,
+                  });
+                  return;
+                }
+                if (item.deliveryMode === "interrupt" || item.deliveryMode === "restart") {
+                  yield* sql`
+                    UPDATE commander_assignments
+                    SET
+                      status = 'blocked',
+                      summary = ${redactCommanderText(item.prompt)},
+                      dispatch_status = 'superseded',
+                      delivery_mode = ${item.deliveryMode},
+                      delivery_outcome = ${item.deliveryOutcome},
+                      updated_at = ${input.now}
+                    WHERE run_id = ${input.runId} AND assignment_id = ${item.assignmentId}
+                  `;
+                } else {
+                  yield* sql`
+                    UPDATE commander_assignments
+                    SET
+                      delivery_mode = ${item.deliveryMode},
+                      delivery_outcome = ${item.deliveryOutcome},
+                      updated_at = ${input.now}
+                    WHERE run_id = ${input.runId} AND assignment_id = ${item.assignmentId}
+                  `;
+                }
+                yield* event({
+                  runId: input.runId,
+                  assignmentId: item.assignmentId,
+                  eventType: "followup",
+                  detail: `${item.deliveryMode}:${item.deliveryOutcome}:${item.prompt}`,
+                  now: input.now,
+                });
+              }),
+            { discard: true },
+          ),
+        )
+        .pipe(Effect.mapError(mapError("recordFollowUps")), Effect.asVoid);
+    }),
+
+    recordPendingPermissions: Effect.fn("CommanderAssignmentStore.recordPendingPermissions")(
+      function (input) {
+        return sql
+          .withTransaction(
+            Effect.forEach(
+              input.pendingPermissions,
+              (item) =>
+                Effect.gen(function* () {
+                  yield* sql`
+                    UPDATE commander_assignments
+                    SET
+                      status = CASE WHEN status = 'completed' THEN status ELSE 'blocked' END,
+                      permission_state = ${item.status},
+                      permission_reason = ${redactCommanderText(item.reason)},
+                      updated_at = ${input.now}
+                    WHERE run_id = ${input.runId} AND assignment_id = ${item.assignmentId}
+                  `;
+                  yield* event({
+                    runId: input.runId,
+                    assignmentId: item.assignmentId,
+                    eventType: "pending_permission",
+                    detail: `${item.status}:${item.requestedLevel}:${item.reason}`,
+                    now: input.now,
+                  });
+                }),
+              { discard: true },
+            ),
+          )
+          .pipe(Effect.mapError(mapError("recordPendingPermissions")), Effect.asVoid);
+      },
+    ),
   });
 });
 

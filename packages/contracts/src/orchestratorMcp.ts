@@ -1009,6 +1009,54 @@ export const OrchestratorMcpCommanderDiffFeedback = Schema.Struct({
 });
 export type OrchestratorMcpCommanderDiffFeedback = typeof OrchestratorMcpCommanderDiffFeedback.Type;
 
+export const OrchestratorMcpCommanderFollowUpInput = Schema.Struct({
+  assignmentId: Schema.String,
+  dispatchId: Schema.optional(Schema.String),
+  prompt: Schema.String,
+  deliveryMode: Schema.optional(Schema.Literals(["queue", "steer", "interrupt", "restart"])),
+});
+export type OrchestratorMcpCommanderFollowUpInput =
+  typeof OrchestratorMcpCommanderFollowUpInput.Type;
+
+export const OrchestratorMcpCommanderFollowUp = Schema.Struct({
+  assignmentId: Schema.String,
+  dispatchId: Schema.String,
+  deliveryMode: Schema.Literals(["queue", "steer", "interrupt", "restart"]),
+  deliveryOutcome: Schema.Literals([
+    "queued",
+    "steered",
+    "interrupted",
+    "restarted",
+    "rejected_stale_dispatch",
+  ]),
+  prompt: Schema.String,
+  supersedes: Schema.optional(Schema.String),
+});
+export type OrchestratorMcpCommanderFollowUp = typeof OrchestratorMcpCommanderFollowUp.Type;
+
+export const OrchestratorMcpCommanderPendingPermissionInput = Schema.Struct({
+  assignmentId: Schema.String,
+  dispatchId: Schema.optional(Schema.String),
+  requestedLevel: RuntimeMode,
+  effectiveLevel: Schema.optional(RuntimeMode),
+  reason: Schema.String,
+  expiresAt: Schema.optional(Schema.String),
+});
+export type OrchestratorMcpCommanderPendingPermissionInput =
+  typeof OrchestratorMcpCommanderPendingPermissionInput.Type;
+
+export const OrchestratorMcpCommanderPendingPermission = Schema.Struct({
+  assignmentId: Schema.String,
+  dispatchId: Schema.String,
+  requestedLevel: RuntimeMode,
+  effectiveLevel: RuntimeMode,
+  reason: Schema.String,
+  expiresAt: Schema.optional(Schema.String),
+  status: Schema.Literals(["waiting", "above_cap"]),
+});
+export type OrchestratorMcpCommanderPendingPermission =
+  typeof OrchestratorMcpCommanderPendingPermission.Type;
+
 export const OrchestratorMcpCommanderDecisionResolution = Schema.Struct({
   gateId: Schema.String,
   resolution: Schema.String,
@@ -1073,6 +1121,8 @@ export const OrchestratorMcpCommanderPlanInput = Schema.Struct({
   playbook: Schema.optional(OrchestratorMcpCommanderPlaybook),
   diffFeedback: Schema.optional(Schema.Array(OrchestratorMcpCommanderDiffFeedback)),
   decisionResolutions: Schema.optional(Schema.Array(OrchestratorMcpCommanderDecisionResolution)),
+  followUps: Schema.optional(Schema.Array(OrchestratorMcpCommanderFollowUpInput)),
+  pendingPermissions: Schema.optional(Schema.Array(OrchestratorMcpCommanderPendingPermissionInput)),
 });
 export type OrchestratorMcpCommanderPlanInput = typeof OrchestratorMcpCommanderPlanInput.Type;
 
@@ -1178,7 +1228,13 @@ export type OrchestratorMcpCommanderDecisionGate = typeof OrchestratorMcpCommand
 
 export const OrchestratorMcpCommanderInboxItem = Schema.Struct({
   assignmentId: Schema.String,
-  status: Schema.Literals(["needs_decision", "needs_evidence", "stalled", "ready_for_review"]),
+  status: Schema.Literals([
+    "needs_decision",
+    "needs_evidence",
+    "stalled",
+    "ready_for_review",
+    "permission_waiting",
+  ]),
   question: Schema.String,
   options: Schema.Array(Schema.String),
   impact: Schema.String,
@@ -1202,6 +1258,8 @@ export const OrchestratorMcpCommanderPlanResult = Schema.Struct({
   stalled: Schema.Array(OrchestratorMcpCommanderStalledAssignment),
   decisionGates: Schema.Array(OrchestratorMcpCommanderDecisionGate),
   inbox: Schema.Array(OrchestratorMcpCommanderInboxItem),
+  followUps: Schema.Array(OrchestratorMcpCommanderFollowUp),
+  pendingPermissions: Schema.Array(OrchestratorMcpCommanderPendingPermission),
   decisionRouting: Schema.Array(OrchestratorMcpCommanderDecisionChoice),
   contextPack: OrchestratorMcpCommanderContextPack,
   agentRoster: Schema.Array(OrchestratorMcpCommanderAgentRosterEntry),
@@ -1241,6 +1299,10 @@ export const OrchestratorMcpCommanderAssignmentState = Schema.Struct({
   workspaceId: Schema.optional(Schema.String),
   workspaceArchivePolicy: Schema.optional(Schema.String),
   workspaceState: Schema.optional(Schema.String),
+  deliveryMode: Schema.optional(Schema.String),
+  deliveryOutcome: Schema.optional(Schema.String),
+  permissionState: Schema.optional(Schema.String),
+  permissionReason: Schema.optional(Schema.String),
 });
 export type OrchestratorMcpCommanderAssignmentState =
   typeof OrchestratorMcpCommanderAssignmentState.Type;
