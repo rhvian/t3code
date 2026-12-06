@@ -1,0 +1,120 @@
+name: Commander release (selfuse)
+
+# Publishes the portable commander zip to this fork's releases.
+# Trigger: push a change to .github/commander-release.json on
+# selfuse/commander (bump tag/version there for each new package),
+# or run manually with workflow_dispatch.
+on:
+  push:
+    branches:
+      - selfuse/commander
+    paths:
+      - .github/commander-release.json
+      - .github/workflows/commander-release.yml
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Release tag to create (e.g. v0.1.23-commander)
+        required: true
+      version:
+        description: Package version (e.g. 0.1.23)
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out commander branch
+        uses: actions/checkout@v4
+        with:
+          ref: selfuse/commander
+
+      - name: Resolve release tag and version
+        id: rel
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "tag=${{ inputs.release_tag }}" >> "$GITHUB_OUTPUT"
+            echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=$(python3 -c "import json;print(json.load(open('.github/commander-release.json'))['tag'])")" >> "$GITHUB_OUTPUT"
+            echo "version=$(python3 -c "import json;print(json.load(open('.github/commander-release.json'))['version'])")" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Fail if telemetry endpoint or built-in key survives
+        run: |
+          if grep -rInE "ingest\.t3\.codes|phc_XOWci|T3CODE_POSTHOG" apps packages --include="*.ts" --include="*.tsx"; then
+            echo "Telemetry endpoint or built-in key found; aborting."
+            exit 1
+          fi
+
+      - name: Set up Node and pnpm
+        uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.14.0
+
+      - name: Install cross-build toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64 libsecret-1-dev
+          rustup target add x86_64-pc-windows-gnu
+
+      - name: Build resource monitor for Windows
+        working-directory: native/resource-monitor
+        run: |
+          cargo build --release --target x86_64-pc-windows-gnu
+          mkdir -p target/x86_64-pc-windows-msvc/release
+          cp target/x86_64-pc-windows-gnu/release/t3-resource-monitor.exe target/x86_64-pc-windows-msvc/release/
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run commander test set
+        run: >-
+          ./node_modules/.bin/vp test run
+          apps/server/src/commander/CommanderPlanner.test.ts
+          apps/server/src/commander/CommanderAssignmentStore.test.ts
+          apps/server/src/mcp/toolkits/orchestrator/tools.test.ts
+
+      - name: Build portable Windows zip
+        env:
+          T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: "true"
+        run: PATH="$PWD/node_modules/.bin:$PATH" node scripts/build-desktop-artifact.ts --platform win --target zip --arch x64
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.rel.outputs.tag }}
+          VERSION: ${{ steps.rel.outputs.version }}
+        run: |
+          set -euo pipefail
+          asset="T3-Code-${VERSION}-commander-x64.zip"
+          cp release/T3-Code-*-x64.zip "$asset"
+          sha="$(sha256sum "$asset" | cut -d' ' -f1)"
+          cat > notes.md <<EOF
+          Self-use commander build ${VERSION} (branch selfuse/commander).
+
+          Includes the no-telemetry/anti-leak patches plus the local commander layer (task graph, evidence acceptance, dispatch runtime, effort-aware assignment, decision gates, profile launch bundles, discovery receipts, workspace metadata, follow-up delivery, schedules/heartbeats, background visibility and tool catalog shaping).
+
+          Verification: commander test set passed in CI; no ingest.t3.codes or built-in telemetry key in source.
+
+          Portable Windows x64 zip. Extract to a new folder and run T3 Code (Beta).exe.
+          SHA-256: ${sha}
+          EOF
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "$asset" \
+              --repo "$GITHUB_REPOSITORY" \
+              --clobber
+          else
+            gh release create "$RELEASE_TAG" "$asset" \
+              --repo "$GITHUB_REPOSITORY" \
+              --target selfuse/commander \
+              --title "T3 Code ${VERSION} (commander)" \
+              --notes-file notes.md
+          fi
