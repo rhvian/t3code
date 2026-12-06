@@ -11,13 +11,6 @@ on:
         description: Release tag to create (e.g. v0.1.14-selfuse)
         required: true
         default: v0.1.14-selfuse
-  push:
-    branches:
-      - main
-      - selfuse/no-telemetry
-    paths:
-      - .github/selfuse-release.json
-      - .github/workflows/selfuse-release.yml
 
 permissions:
   contents: write
