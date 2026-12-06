@@ -25,7 +25,7 @@
 
 T3 Code runs the coding agents on your machine and gives them one fast interface. Start a thread at your desk, then approve the next step from your phone.
 
-It works with Claude Code, Codex, Cursor, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any [ACP](./docs/user/providers-acp.md) agent. If an agent is set up on your computer, T3 Code can control it.
+It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any [ACP](./docs/user/providers-acp.md) agent. If an agent is set up on your computer, T3 Code can control it.
 
 ## What you get
 
@@ -43,7 +43,7 @@ This fork is a local personal build. Scope is deliberately narrow: prevent priva
 
 ### Branches and baselines
 
-- `selfuse/no-telemetry`: privacy and no-telemetry patch. Current patch baseline is upstream `v0.1.13` (`bc0f04da94f64b5e487c598761a43b4cf06b2ac9`).
+- `selfuse/no-telemetry`: privacy and no-telemetry patch. Current patch baseline is upstream `v0.1.14` (`c0eed7328db2609e5a535be704e90638aef1c111`).
 - `selfuse/commander`: `selfuse/no-telemetry` plus the local commander layer. Commander MVP commit: `49b8e9b0d46b0059a0d5e3e3603d48953433c66e`. Commander enhancement commit: `3e4ec8ff0ed9143e48348c22fda5e7d6b46fb054`.
 - Upstream tracking follows stable releases only, not nightly builds. Each stable update must re-apply this checklist, re-audit new code for telemetry, outbound calls, and credential-file reads, run the original tests, grep for `ingest.t3.codes` and the built-in PostHog key, then rebuild and publish the portable zip to this fork's releases.
 
@@ -58,14 +58,14 @@ This fork is a local personal build. Scope is deliberately narrow: prevent priva
 | Desktop updates      | `apps/desktop/src/app/DesktopConfig.ts`                      | Auto-update is disabled by default unless `T3CODE_DISABLE_AUTO_UPDATE` is explicitly set.                                                                        |
 | npm release lookup   | `apps/server/src/cloud/npmRelease.ts`                        | Rewritten to validate input and always return `null`, removing the npm release outbound check.                                                                   |
 | OpenCode usage probe | `packages/provider-opencode/src/server/usageLimits.ts`       | Legacy usage reader returns unavailable/unsupported without reading `auth.json` or credential SQLite data.                                                       |
-| Grok usage probe     | `packages/provider-grok/src/server/usageLimits.ts`           | `readGrokAccount` returns unsupported without reading `~/.grok/auth.json` or calling the billing API.                                                            |
+| Antigravity usage probe | `apps/server/src/provider/antigravityUsageLimits.ts`     | Probe returns unsupported without copying the instance's OAuth token or running `agy usage`; sign-out cleanup of any previously copied token is kept. Upstream removed `packages/provider-grok` in v0.1.14, so the former Grok probe patch is gone with it (Grok Build usage goes through the Cursor probe below). |
 | Cursor usage probe   | `packages/provider-cursor/src/server/usageLimits.ts`         | Returns unsupported without exchanging or sending Cursor API keys or tokens.                                                                                     |
 | Cursor account scan  | `packages/provider-cursor/src/server/CursorUsageAccounts.ts` | Added `layerDisabled`; scan returns `[]` and persistence wait is a no-op.                                                                                        |
 | Claude reset credits | `apps/server/src/provider/claudeResetCredits.ts`             | `readClaudeResetCredits` returns `undefined` without reading `.credentials.json`. `consumeClaudeResetCredit` is intentionally kept.                              |
 | Codex ChatGPT models | `apps/server/src/provider/CodexChatGptModels.ts`             | Returns native models without calling `https://api.openai.com/v1/models` with the account token.                                                                 |
 | User docs            | `docs/user/telemetry.md`                                     | Rewritten for the self-use build.                                                                                                                                |
 
-Test files updated with the privacy patch: `packages/shared/src/otelEnvironment.test.ts`, `packages/provider-cursor/src/server/usageLimits.test.ts`, `apps/server/src/provider/claudeResetCredits.test.ts`, `apps/server/src/cloud/npmRelease.test.ts`, `apps/server/src/provider/CodexChatGptModels.test.ts`, and `apps/desktop/src/updates/updatesTestHarness.ts`. The desktop update harness explicitly sets `T3CODE_DISABLE_AUTO_UPDATE: "false"` so update-machinery tests can still opt back in.
+Test files updated with the privacy patch: `packages/shared/src/otelEnvironment.test.ts`, `packages/provider-cursor/src/server/usageLimits.test.ts`, `apps/server/src/provider/claudeResetCredits.test.ts`, `apps/server/src/cloud/npmRelease.test.ts`, `apps/server/src/provider/CodexChatGptModels.test.ts`, `apps/server/src/provider/antigravityUsageLimits.test.ts`, and `apps/desktop/src/updates/updatesTestHarness.ts`. The desktop update harness explicitly sets `T3CODE_DISABLE_AUTO_UPDATE: "false"` so update-machinery tests can still opt back in.
 
 Intentionally not changed: provider CLIs' own sign-in and update behavior; Codex home `auth.json` handling required for normal provider operation; Cursor driver/auth use of `CURSOR_API_KEY` for normal provider operation; pure Muse usage converters; user-configured OTLP export to the user's own receiver; Codex managed token broker required at runtime.
 

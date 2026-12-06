@@ -118,6 +118,7 @@ function shouldPublishAgentAwarenessEvent(
     case "thread.pin-reordered":
     case "thread.active-reordered":
     case "thread.tags-updated":
+    case "thread.tool-overrides-updated":
     case "thread.visited":
     case "thread.visit-recorded":
     case "thread.marked-unread":
@@ -1004,6 +1005,7 @@ export const make = Effect.gen(function* () {
   });
 });
 
+/** @public */
 export const layer = Layer.effect(AgentAwarenessRelay, make);
 
 // Self-use build: production wiring uses this layer so agent activity is
