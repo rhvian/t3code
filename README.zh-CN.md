@@ -70,7 +70,7 @@
 - v0.1.13 隐私补丁：13 个测试文件、186 个测试通过；类型检查 43/43；grep 无 `ingest.t3.codes`、内置 PostHog key 等命中。
 - Commander 各阶段使用定向测试（Commander planner/store 与 orchestrator tools）、contracts/server 类型检查和 touched-file lint/format 作为记录口径；最终 v0.1.23 定向测试 27 个通过。
 - 全量 `vp run check:changed` 的 207 文件 test 阶段曾超时并被 OOM 杀掉，不记为全量通过。
-- v0.1.23 免安装包：`T3-Code-0.1.23-commander-765d59d-x64.zip`，286,360,191 字节，sha256 `8ea3c477ea7d62ab68e6617dcdb9bda04fe960520cf0a4bcc2412893413927bc`；构建日志记录 version `0.1.23` 并验证 Windows payload。解压到新文件夹后运行 `T3 Code (Beta).exe`。
+- v0.1.24 免安装包：`T3-Code-0.1.24-commander-fbed57e-x64.zip`，275,075,920 字节，sha256 `558772ce88a1c31062d2591f116f575af770a133ea4fabe48fb8b0f15e90a93f`；构建日志记录 version `0.1.24` 并验证 Windows payload；定向测试 59 个通过。解压到新文件夹后运行 `T3 Code (Beta).exe`。Windows 运行结果待确认。
 
 ## 上游更新流程
 
