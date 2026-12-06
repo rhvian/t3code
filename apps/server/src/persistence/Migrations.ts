@@ -130,16 +130,27 @@ import Migration0116 from "./Migrations/116_ForkHistoryMembership.ts";
 import Migration0117 from "./Migrations/117_WorkflowMailSender.ts";
 import Migration0118 from "./Migrations/118_WorkflowPools.ts";
 import Migration0119 from "./Migrations/119_WorkflowRunSubject.ts";
-import Migration0120 from "./Migrations/120_CommanderAssignments.ts";
-import Migration0121 from "./Migrations/121_CommanderAssignmentEvidence.ts";
-import Migration0122 from "./Migrations/122_CommanderAssignmentStall.ts";
-import Migration0123 from "./Migrations/123_CommanderIdempotency.ts";
-import Migration0124 from "./Migrations/124_CommanderApproval.ts";
-import Migration0125 from "./Migrations/125_CommanderDispatchRuntime.ts";
-import Migration0126 from "./Migrations/126_CommanderWorkspace.ts";
-import Migration0127 from "./Migrations/127_CommanderFollowUpPermission.ts";
-import Migration0128 from "./Migrations/128_CommanderSchedulesHeartbeats.ts";
-import Migration0129 from "./Migrations/129_CommanderVisibilityToolCatalog.ts";
+import Migration0120 from "./Migrations/120_PeerLinkReachabilityErrors.ts";
+import Migration0121 from "./Migrations/121_AgentFeedbackErrorCode.ts";
+import Migration0122 from "./Migrations/122_WorkflowOpenedRunReceipts.ts";
+import Migration0123 from "./Migrations/123_WorkflowRunTagIndex.ts";
+import Migration0124 from "./Migrations/124_PullRequestThreadIndex.ts";
+import Migration0125 from "./Migrations/125_WorkflowRunReferenceLookup.ts";
+import Migration0126 from "./Migrations/126_ScheduledTaskPendingOutcome.ts";
+import Migration0127 from "./Migrations/127_ScheduledRunPromptIndex.ts";
+import Migration0128 from "./Migrations/128_RunRestartContinuationIndex.ts";
+import Migration0129 from "./Migrations/129_PendingSettleScripts.ts";
+import Migration0130 from "./Migrations/130_CleanMessageSearchIndex.ts";
+import Migration0131 from "./Migrations/131_CommanderAssignments.ts";
+import Migration0132 from "./Migrations/132_CommanderAssignmentEvidence.ts";
+import Migration0133 from "./Migrations/133_CommanderAssignmentStall.ts";
+import Migration0134 from "./Migrations/134_CommanderIdempotency.ts";
+import Migration0135 from "./Migrations/135_CommanderApproval.ts";
+import Migration0136 from "./Migrations/136_CommanderDispatchRuntime.ts";
+import Migration0137 from "./Migrations/137_CommanderWorkspace.ts";
+import Migration0138 from "./Migrations/138_CommanderFollowUpPermission.ts";
+import Migration0139 from "./Migrations/139_CommanderSchedulesHeartbeats.ts";
+import Migration0140 from "./Migrations/140_CommanderVisibilityToolCatalog.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -262,16 +273,27 @@ const migrationEntries = [
   [117, "WorkflowMailSender", Migration0117],
   [118, "WorkflowPools", Migration0118],
   [119, "WorkflowRunSubject", Migration0119],
-  [120, "CommanderAssignments", Migration0120],
-  [121, "CommanderAssignmentEvidence", Migration0121],
-  [122, "CommanderAssignmentStall", Migration0122],
-  [123, "CommanderIdempotency", Migration0123],
-  [124, "CommanderApproval", Migration0124],
-  [125, "CommanderDispatchRuntime", Migration0125],
-  [126, "CommanderWorkspace", Migration0126],
-  [127, "CommanderFollowUpPermission", Migration0127],
-  [128, "CommanderSchedulesHeartbeats", Migration0128],
-  [129, "CommanderVisibilityToolCatalog", Migration0129],
+  [120, "PeerLinkReachabilityErrors", Migration0120],
+  [121, "AgentFeedbackErrorCode", Migration0121],
+  [122, "WorkflowOpenedRunReceipts", Migration0122],
+  [123, "WorkflowRunTagIndex", Migration0123],
+  [124, "PullRequestThreadIndex", Migration0124],
+  [125, "WorkflowRunReferenceLookup", Migration0125],
+  [126, "ScheduledTaskPendingOutcome", Migration0126],
+  [127, "ScheduledRunPromptIndex", Migration0127],
+  [128, "RunRestartContinuationIndex", Migration0128],
+  [129, "PendingSettleScripts", Migration0129],
+  [130, "CleanMessageSearchIndex", Migration0130],
+  [131, "CommanderAssignments", Migration0131],
+  [132, "CommanderAssignmentEvidence", Migration0132],
+  [133, "CommanderAssignmentStall", Migration0133],
+  [134, "CommanderIdempotency", Migration0134],
+  [135, "CommanderApproval", Migration0135],
+  [136, "CommanderDispatchRuntime", Migration0136],
+  [137, "CommanderWorkspace", Migration0137],
+  [138, "CommanderFollowUpPermission", Migration0138],
+  [139, "CommanderSchedulesHeartbeats", Migration0139],
+  [140, "CommanderVisibilityToolCatalog", Migration0140],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -304,6 +326,37 @@ export function skippedV2Migrations(
     return recordedName === name ? [] : [`${id}_${name} (recorded: ${recordedName ?? "nothing"})`];
   });
 }
+
+// Commander builds on the v0.1.13 baseline recorded commander migrations as 120-129.
+// Upstream v0.1.14 owns 120-130, so drop those legacy ledger rows: upstream 120-130 then
+// run normally and the renumbered commander migrations (131-140, idempotent DDL) re-record.
+const LEGACY_COMMANDER_MIGRATION_NAMES = [
+  "CommanderAssignments",
+  "CommanderAssignmentEvidence",
+  "CommanderAssignmentStall",
+  "CommanderIdempotency",
+  "CommanderApproval",
+  "CommanderDispatchRuntime",
+  "CommanderWorkspace",
+  "CommanderFollowUpPermission",
+  "CommanderSchedulesHeartbeats",
+  "CommanderVisibilityToolCatalog",
+] as const;
+
+const reconcileLegacyCommanderMigrations = Effect.fn("reconcileLegacyCommanderMigrations")(
+  function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const tables = yield* sql`
+      SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
+    `;
+    if (tables.length === 0) return;
+    yield* sql`
+      DELETE FROM effect_sql_migrations
+      WHERE migration_id BETWEEN 120 AND 129
+        AND name IN ${sql.in(LEGACY_COMMANDER_MIGRATION_NAMES)}
+    `;
+  },
+);
 
 // Migrators skip ids up to the highest recorded; reject collisions that would skip V2 schema.
 const assertV2MigrationsCanRun = Effect.fn("assertV2MigrationsCanRun")(function* (
@@ -367,6 +420,8 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   // The reconcile takes the write lock; CLI startup must not contend with the server for a no-op.
   const previewMigrations = includesV2 && hasPending ? yield* reconcileV2PreviewMigration() : [];
   if (includesV2) {
+    // The reconcile writes; skip it on the no-pending recheck path like the preview reconcile.
+    if (hasPending) yield* reconcileLegacyCommanderMigrations();
     yield* assertV2MigrationsCanRun(toMigrationInclusive);
   }
   const sql = yield* SqlClient.SqlClient;

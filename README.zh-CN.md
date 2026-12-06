@@ -6,11 +6,11 @@
 
 ## 分支
 
-| 分支                   | 用途                                            | 当前状态                                                                                                            |
-| ---------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `selfuse/commander`    | **最新修改版**：去遥测 + commander 总调度层     | 功能提交 `765d59dd3835fc06718001406a241b8637f1a218`（v0.1.23）；文档提交 `119b1ee2b1be6422945d771a35a6f7385dc113fd` |
-| `selfuse/no-telemetry` | 稳定去遥测线：只有隐私/去遥测补丁，无 commander | 基线为上游 `v0.1.13`（`bc0f04da94f64b5e487c598761a43b4cf06b2ac9`）                                                  |
-| `main`                 | 上游跟踪线，不做自用改造                        | 不要在 `main` 上做自用修改                                                                                          |
+| 分支                   | 用途                                            | 当前状态                                                                   |
+| ---------------------- | ----------------------------------------------- | -------------------------------------------------------------------------- |
+| `selfuse/commander`    | **最新修改版**：去遥测 + commander 总调度层     | v0.1.24：commander 层迁到上游 v0.1.14 基线（迁移 131-140，含旧库升级路径） |
+| `selfuse/no-telemetry` | 稳定去遥测线：只有隐私/去遥测补丁，无 commander | 基线为上游 `v0.1.14`（`c0eed7328db2609e5a535be704e90638aef1c111`）         |
+| `main`                 | 上游跟踪线，不做自用改造                        | 不要在 `main` 上做自用修改                                                 |
 
 要最新版就用 `selfuse/commander`。要干净的去遥测版就用 `selfuse/no-telemetry`。
 
@@ -20,7 +20,7 @@
 - Relay tracing 默认关闭；生产接线使用禁用版 relay 发布层。
 - 桌面自动更新默认关闭（除非显式设置 `T3CODE_DISABLE_AUTO_UPDATE`）。
 - npm 官方版本查询被移除，不再外连查新版。
-- OpenCode、Grok、Cursor、Claude、Codex 的用量/账号探针不再读取凭据文件、不再拿 token 外连查额度；正常 provider 运行所需的登录与驱动凭据处理保持不变。
+- OpenCode、Cursor、Claude、Codex、Antigravity 的用量/账号探针不再读取凭据文件、不再拿 token 外连查额度（上游 v0.1.14 已删除 Grok provider）；正常 provider 运行所需的登录与驱动凭据处理保持不变。
 - 用户自配 OTLP 到自己接收端的导出保持不变。
 
 逐文件清单见英文 README 的 “Privacy and no-telemetry changes” 表。
@@ -63,6 +63,7 @@
 - v0.1.21：Follow-up delivery 回执与 pending permission 聚合
 - v0.1.22：Schedules/heartbeats 分离
 - v0.1.23：Background visibility 与 tool catalog shaping
+- v0.1.24：Commander 层迁到上游 v0.1.14 基线
 
 ## 验证口径
 
