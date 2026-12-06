@@ -14,6 +14,7 @@
   <a href="https://play.google.com/store/apps/details?id=com.t3tools.t3code">Android</a> ·
   <a href="https://app.t3.codes">Web</a> ·
   <a href="./docs/README.md">Docs</a> ·
+  <a href="./README.zh-CN.md">中文</a> ·
   <a href="https://discord.gg/jn4EGJjrvv">Discord</a>
 </p>
 
