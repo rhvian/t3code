@@ -4,13 +4,20 @@ on:
   workflow_dispatch:
     inputs:
       upstream_tag:
-        description: Upstream tag to build (e.g. v0.1.13)
+        description: Upstream tag to build (e.g. v0.1.14)
         required: true
-        default: v0.1.13
+        default: v0.1.14
       release_tag:
-        description: Release tag to create (e.g. v0.1.13-selfuse)
+        description: Release tag to create (e.g. v0.1.14-selfuse)
         required: true
-        default: v0.1.13-selfuse
+        default: v0.1.14-selfuse
+  push:
+    branches:
+      - main
+      - selfuse/no-telemetry
+    paths:
+      - .github/selfuse-release.json
+      - .github/workflows/selfuse-release.yml
 
 permissions:
   contents: write
@@ -19,11 +26,26 @@ jobs:
   build-and-release:
     runs-on: ubuntu-latest
     steps:
+      - name: Check out this repository
+        uses: actions/checkout@v4
+
+      - name: Resolve tags
+        id: rel
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "upstream_tag=${{ inputs.upstream_tag }}" >> "$GITHUB_OUTPUT"
+            echo "release_tag=${{ inputs.release_tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "upstream_tag=$(python3 -c "import json;print(json.load(open('.github/selfuse-release.json'))['upstream_tag'])")" >> "$GITHUB_OUTPUT"
+            echo "release_tag=$(python3 -c "import json;print(json.load(open('.github/selfuse-release.json'))['release_tag'])")" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Check out upstream at tag
         uses: actions/checkout@v4
         with:
           repository: pingdotgg/t3code
-          ref: ${{ inputs.upstream_tag }}
+          ref: ${{ steps.rel.outputs.upstream_tag }}
           path: upstream
 
       - name: Check out selfuse patch files
@@ -44,6 +66,8 @@ jobs:
             apps/server/src/provider/CodexChatGptModels.ts \
             apps/server/src/provider/claudeResetCredits.test.ts \
             apps/server/src/provider/claudeResetCredits.ts \
+            apps/server/src/provider/antigravityUsageLimits.test.ts \
+            apps/server/src/provider/antigravityUsageLimits.ts \
             apps/server/src/relay/AgentAwarenessRelay.ts \
             apps/server/src/server.ts \
             apps/server/src/telemetry/AnalyticsService.ts \
@@ -51,7 +75,6 @@ jobs:
             packages/provider-cursor/src/server/CursorUsageAccounts.ts \
             packages/provider-cursor/src/server/usageLimits.test.ts \
             packages/provider-cursor/src/server/usageLimits.ts \
-            packages/provider-grok/src/server/usageLimits.ts \
             packages/provider-opencode/src/server/usageLimits.ts \
             packages/shared/src/otelEnvironment.test.ts \
             packages/shared/src/otelEnvironment.ts
@@ -100,7 +123,7 @@ jobs:
           apps/server/src/relay/AgentAwarenessRelay.test.ts
           apps/server/src/feedback/FeedbackService.test.ts
           packages/provider-cursor/src/server/usageLimits.test.ts
-          packages/provider-grok/src/server/usage.test.ts
+          apps/server/src/provider/antigravityUsageLimits.test.ts
           packages/provider-opencode/src/server/usage.test.ts
           apps/server/src/provider/claudeResetCredits.test.ts
           apps/server/src/provider/CodexChatGptModels.test.ts
@@ -116,8 +139,8 @@ jobs:
         working-directory: upstream
         env:
           GH_TOKEN: ${{ github.token }}
-          UPSTREAM_TAG: ${{ inputs.upstream_tag }}
-          RELEASE_TAG: ${{ inputs.release_tag }}
+          UPSTREAM_TAG: ${{ steps.rel.outputs.upstream_tag }}
+          RELEASE_TAG: ${{ steps.rel.outputs.release_tag }}
         run: |
           set -euo pipefail
           version="${UPSTREAM_TAG#v}"
@@ -131,7 +154,7 @@ jobs:
           - Telemetry off by default, built-in ingest endpoint/key removed
           - Relay tracing off by default; Connect agent-activity publishing disabled
           - Desktop auto-update checks disabled; npm release lookup disabled
-          - OpenCode/Grok/Cursor usage probes and Claude credits / Codex model fetch no longer read local credential files
+          - OpenCode/Cursor (incl. Grok Build) and Antigravity usage probes and Claude credits / Codex model fetch no longer read local credential files
 
           Verification: no-telemetry test set passed in CI, no ingest.t3.codes or built-in key in source.
 
