@@ -1,9 +1,11 @@
 name: Commander release (selfuse)
 
 # Publishes the portable commander zip to this fork's releases.
-# Trigger: push a change to .github/commander-release.json on
-# selfuse/commander (bump tag/version there for each new package),
-# or run manually with workflow_dispatch.
+# The commander branch carries only the self-use overlay files; the build
+# checks out the upstream stable tag and overlays them, because snapshot
+# pushes cannot sync the full upstream tree onto the branch.
+# Trigger: push a change to .github/commander-release.json or this
+# workflow on selfuse/commander, or run manually with workflow_dispatch.
 on:
   push:
     branches:
@@ -14,10 +16,10 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Release tag to create (e.g. v0.1.23-commander)
+        description: Release tag to create (e.g. v0.1.24-commander)
         required: true
       version:
-        description: Package version (e.g. 0.1.23)
+        description: Package version (e.g. 0.1.24)
         required: true
 
 permissions:
@@ -27,10 +29,18 @@ jobs:
   build-and-release:
     runs-on: ubuntu-latest
     steps:
-      - name: Check out commander branch
+      - name: Check out commander overlay
         uses: actions/checkout@v4
         with:
           ref: selfuse/commander
+          path: overlay
+
+      - name: Check out upstream stable
+        uses: actions/checkout@v4
+        with:
+          repository: pingdotgg/t3code
+          ref: v0.1.14
+          path: build
 
       - name: Resolve release tag and version
         id: rel
@@ -40,11 +50,21 @@ jobs:
             echo "tag=${{ inputs.release_tag }}" >> "$GITHUB_OUTPUT"
             echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
           else
-            echo "tag=$(python3 -c "import json;print(json.load(open('.github/commander-release.json'))['tag'])")" >> "$GITHUB_OUTPUT"
-            echo "version=$(python3 -c "import json;print(json.load(open('.github/commander-release.json'))['version'])")" >> "$GITHUB_OUTPUT"
+            echo "tag=$(python3 -c "import json;print(json.load(open('overlay/.github/commander-release.json'))['tag'])" )" >> "$GITHUB_OUTPUT"
+            echo "version=$(python3 -c "import json;print(json.load(open('overlay/.github/commander-release.json'))['version'])" )" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Overlay self-use files onto upstream tree
+        run: |
+          set -euo pipefail
+          while IFS= read -r p; do
+            [ -n "$p" ] || continue
+            mkdir -p "build/$(dirname "$p")"
+            cp "overlay/$p" "build/$p"
+          done < overlay/.github/commander-overlay-paths.txt
+
       - name: Fail if telemetry endpoint or built-in key survives
+        working-directory: build
         run: |
           if grep -rInE "ingest\.t3\.codes|phc_XOWci|T3CODE_POSTHOG" apps packages --include="*.ts" --include="*.tsx"; then
             echo "Telemetry endpoint or built-in key found; aborting."
@@ -66,16 +86,18 @@ jobs:
           rustup target add x86_64-pc-windows-gnu
 
       - name: Build resource monitor for Windows
-        working-directory: native/resource-monitor
+        working-directory: build/native/resource-monitor
         run: |
           cargo build --release --target x86_64-pc-windows-gnu
           mkdir -p target/x86_64-pc-windows-msvc/release
           cp target/x86_64-pc-windows-gnu/release/t3-resource-monitor.exe target/x86_64-pc-windows-msvc/release/
 
       - name: Install dependencies
+        working-directory: build
         run: pnpm install --frozen-lockfile
 
       - name: Run commander test set
+        working-directory: build
         run: >-
           ./node_modules/.bin/vp test run
           apps/server/src/commander/CommanderPlanner.test.ts
@@ -83,11 +105,13 @@ jobs:
           apps/server/src/mcp/toolkits/orchestrator/tools.test.ts
 
       - name: Build portable Windows zip
+        working-directory: build
         env:
           T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR: "true"
         run: PATH="$PWD/node_modules/.bin:$PATH" node scripts/build-desktop-artifact.ts --platform win --target zip --arch x64
 
       - name: Publish release
+        working-directory: build
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ steps.rel.outputs.tag }}
@@ -98,7 +122,7 @@ jobs:
           cp release/T3-Code-*-x64.zip "$asset"
           sha="$(sha256sum "$asset" | cut -d' ' -f1)"
           cat > notes.md <<EOF
-          Self-use commander build ${VERSION} (branch selfuse/commander).
+          Self-use commander build ${VERSION} (branch selfuse/commander, upstream v0.1.14 baseline).
 
           Includes the no-telemetry/anti-leak patches plus the local commander layer (task graph, evidence acceptance, dispatch runtime, effort-aware assignment, decision gates, profile launch bundles, discovery receipts, workspace metadata, follow-up delivery, schedules/heartbeats, background visibility and tool catalog shaping).
 
