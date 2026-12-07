@@ -2,6 +2,7 @@ README.md
 apps/desktop/package.json
 apps/desktop/src/app/DesktopConfig.ts
 apps/desktop/src/updates/updatesTestHarness.ts
+apps/desktop/src/window/DesktopWindow.ts
 apps/server/package.json
 apps/server/src/cloud/npmRelease.test.ts
 apps/server/src/cloud/npmRelease.ts

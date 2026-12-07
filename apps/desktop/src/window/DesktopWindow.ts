@@ -51,6 +51,7 @@ import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts"
 import { makeQuitShortcutHandler } from "./QuitHold.ts";
 import { copyContextMenuImage } from "./ContextMenuImage.ts";
 import { installMainWindowRemoteRequestHeaderPolicy } from "./RemoteRequestHeaders.ts";
+import { resolveSpellCheckerLanguages } from "./SpellCheckerLanguages.ts";
 
 const TITLEBAR_HEIGHT = 40;
 
@@ -166,7 +167,11 @@ function getIconOption(
   const ext = platform === "win32" ? "ico" : "png";
   return Option.match(iconPaths[ext], {
     onNone: () => ({}),
-    onSome: (icon) => ({ icon }),
+    // On Windows the icon path must be a real file: Win32 cannot load an icon
+    // from inside app.asar, and an unloadable path leaves the window with a
+    // blank icon (white taskbar button). Omit it so the window uses the exe
+    // icon instead, which is the same black T3 icon.
+    onSome: (icon) => (platform === "win32" && icon.includes("app.asar") ? {} : { icon }),
   });
 }
 
@@ -648,6 +653,9 @@ export const make = Effect.gen(function* () {
       webPreferences.nodeIntegrationInSubFrames = false;
       webPreferences.contextIsolation = true;
       webPreferences.disableHtmlFullscreenWindowResize = true;
+      // Default mode keys zoom by host across the partition and resets it to app zoom on every
+      // cross-document commit; isolated keeps each tab's zoom on its own frame across navigations.
+      webPreferences.zoomMode = "isolated";
       if (previewPasskeys.bridgeEnabled) {
         webPreferences.additionalArguments = [
           ...(webPreferences.additionalArguments ?? []),
@@ -748,22 +756,22 @@ export const make = Effect.gen(function* () {
         menuTemplate.push(
           {
             role: "cut",
-            label: m(msg("Cut", { $context: "Edit menu item" })),
+            label: m(msg({ context: "Edit menu item" })`Cut`),
             enabled: params.editFlags.canCut,
           },
           {
             role: "copy",
-            label: m(msg("Copy", { $context: "Edit menu item" })),
+            label: m(msg({ context: "Edit menu item" })`Copy`),
             enabled: params.editFlags.canCopy,
           },
           {
             role: "paste",
-            label: m(msg("Paste", { $context: "Edit menu item" })),
+            label: m(msg({ context: "Edit menu item" })`Paste`),
             enabled: params.editFlags.canPaste,
           },
           {
             role: "selectAll",
-            label: m(msg("Select All", { $context: "Edit menu item" })),
+            label: m(msg({ context: "Edit menu item" })`Select All`),
             enabled: params.editFlags.canSelectAll,
           },
         );
@@ -773,6 +781,7 @@ export const make = Effect.gen(function* () {
             window: ownerWindow,
             template: menuTemplate,
             ...(params.frame ? { frame: params.frame } : {}),
+            source: Option.some(params.menuSourceType),
           }),
         );
       });
@@ -799,6 +808,16 @@ export const make = Effect.gen(function* () {
     window.webContents.session.setPermissionRequestHandler((_contents, permission, callback) =>
       callback(permission !== "openExternal"),
     );
+    // macOS's native checker follows the system languages; elsewhere Chromium keeps en-US.
+    if (environment.platform !== "darwin") {
+      const session = window.webContents.session;
+      const spellCheckerLanguages = resolveSpellCheckerLanguages(
+        session.getSpellCheckerLanguages(),
+        yield* electronApp.preferredSystemLanguages,
+        session.availableSpellCheckerLanguages,
+      );
+      if (spellCheckerLanguages) session.setSpellCheckerLanguages(spellCheckerLanguages);
+    }
     window.webContents.on("will-navigate", (event, url) => {
       if (
         isSameOriginRendererNavigation({
@@ -1151,7 +1170,10 @@ export const make = Effect.gen(function* () {
       frame: false,
       center: true,
       show: false,
-      skipTaskbar: false,
+      // A transient splash must not own a taskbar button: it has no window
+      // icon, so it would show up as a blank white square until the main
+      // window takes over the button.
+      skipTaskbar: true,
       backgroundColor: getInitialWindowBackgroundColor(shouldUseDarkColors),
       title: environment.displayName,
       webPreferences: {
