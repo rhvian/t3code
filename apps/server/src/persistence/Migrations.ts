@@ -141,16 +141,19 @@ import Migration0127 from "./Migrations/127_ScheduledRunPromptIndex.ts";
 import Migration0128 from "./Migrations/128_RunRestartContinuationIndex.ts";
 import Migration0129 from "./Migrations/129_PendingSettleScripts.ts";
 import Migration0130 from "./Migrations/130_CleanMessageSearchIndex.ts";
-import Migration0131 from "./Migrations/131_CommanderAssignments.ts";
-import Migration0132 from "./Migrations/132_CommanderAssignmentEvidence.ts";
-import Migration0133 from "./Migrations/133_CommanderAssignmentStall.ts";
-import Migration0134 from "./Migrations/134_CommanderIdempotency.ts";
-import Migration0135 from "./Migrations/135_CommanderApproval.ts";
-import Migration0136 from "./Migrations/136_CommanderDispatchRuntime.ts";
-import Migration0137 from "./Migrations/137_CommanderWorkspace.ts";
-import Migration0138 from "./Migrations/138_CommanderFollowUpPermission.ts";
-import Migration0139 from "./Migrations/139_CommanderSchedulesHeartbeats.ts";
-import Migration0140 from "./Migrations/140_CommanderVisibilityToolCatalog.ts";
+import Migration0131 from "./Migrations/131_WorkflowRunResultPreviews.ts";
+import Migration0132 from "./Migrations/132_DropCommandReceiptSequenceIndex.ts";
+import Migration0133 from "./Migrations/133_StripStoredToolOutputImageBytes.ts";
+import Migration0134 from "./Migrations/134_CommanderAssignments.ts";
+import Migration0135 from "./Migrations/135_CommanderAssignmentEvidence.ts";
+import Migration0136 from "./Migrations/136_CommanderAssignmentStall.ts";
+import Migration0137 from "./Migrations/137_CommanderIdempotency.ts";
+import Migration0138 from "./Migrations/138_CommanderApproval.ts";
+import Migration0139 from "./Migrations/139_CommanderDispatchRuntime.ts";
+import Migration0140 from "./Migrations/140_CommanderWorkspace.ts";
+import Migration0141 from "./Migrations/141_CommanderFollowUpPermission.ts";
+import Migration0142 from "./Migrations/142_CommanderSchedulesHeartbeats.ts";
+import Migration0143 from "./Migrations/143_CommanderVisibilityToolCatalog.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -284,16 +287,19 @@ const migrationEntries = [
   [128, "RunRestartContinuationIndex", Migration0128],
   [129, "PendingSettleScripts", Migration0129],
   [130, "CleanMessageSearchIndex", Migration0130],
-  [131, "CommanderAssignments", Migration0131],
-  [132, "CommanderAssignmentEvidence", Migration0132],
-  [133, "CommanderAssignmentStall", Migration0133],
-  [134, "CommanderIdempotency", Migration0134],
-  [135, "CommanderApproval", Migration0135],
-  [136, "CommanderDispatchRuntime", Migration0136],
-  [137, "CommanderWorkspace", Migration0137],
-  [138, "CommanderFollowUpPermission", Migration0138],
-  [139, "CommanderSchedulesHeartbeats", Migration0139],
-  [140, "CommanderVisibilityToolCatalog", Migration0140],
+  [131, "WorkflowRunResultPreviews", Migration0131],
+  [132, "DropCommandReceiptSequenceIndex", Migration0132],
+  [133, "StripStoredToolOutputImageBytes", Migration0133],
+  [134, "CommanderAssignments", Migration0134],
+  [135, "CommanderAssignmentEvidence", Migration0135],
+  [136, "CommanderAssignmentStall", Migration0136],
+  [137, "CommanderIdempotency", Migration0137],
+  [138, "CommanderApproval", Migration0138],
+  [139, "CommanderDispatchRuntime", Migration0139],
+  [140, "CommanderWorkspace", Migration0140],
+  [141, "CommanderFollowUpPermission", Migration0141],
+  [142, "CommanderSchedulesHeartbeats", Migration0142],
+  [143, "CommanderVisibilityToolCatalog", Migration0143],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -327,9 +333,11 @@ export function skippedV2Migrations(
   });
 }
 
-// Commander builds on the v0.1.13 baseline recorded commander migrations as 120-129.
-// Upstream v0.1.14 owns 120-130, so drop those legacy ledger rows: upstream 120-130 then
-// run normally and the renumbered commander migrations (131-140, idempotent DDL) re-record.
+
+// Commander migrations were 120-129 (v0.1.13 base) and 131-140 (v0.1.14 base);
+// upstream v0.1.15 owns 131-133, so they are renumbered 134-143 here. Drop the
+// legacy commander ledger rows so upstream 131-133 and the renumbered,
+// idempotent commander migrations run and re-record.
 const LEGACY_COMMANDER_MIGRATION_NAMES = [
   "CommanderAssignments",
   "CommanderAssignmentEvidence",
@@ -352,7 +360,7 @@ const reconcileLegacyCommanderMigrations = Effect.fn("reconcileLegacyCommanderMi
     if (tables.length === 0) return;
     yield* sql`
       DELETE FROM effect_sql_migrations
-      WHERE migration_id BETWEEN 120 AND 129
+      WHERE ((migration_id BETWEEN 120 AND 129) OR (migration_id BETWEEN 131 AND 140))
         AND name IN ${sql.in(LEGACY_COMMANDER_MIGRATION_NAMES)}
     `;
   },
