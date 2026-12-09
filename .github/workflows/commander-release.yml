@@ -4,6 +4,8 @@ name: Commander release (selfuse)
 # The commander branch carries only the self-use overlay files; the build
 # checks out the upstream stable tag and overlays them, because snapshot
 # pushes cannot sync the full upstream tree onto the branch.
+# Upstream baseline comes from .github/commander-release.json (upstream_ref),
+# so future baseline bumps need no workflow edit.
 # Trigger: push a change to .github/commander-release.json or this
 # workflow on selfuse/commander, or run manually with workflow_dispatch.
 on:
@@ -16,10 +18,13 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Release tag to create (e.g. v0.1.24-commander)
+        description: Release tag to create (e.g. v0.1.26-commander)
         required: true
       version:
-        description: Package version (e.g. 0.1.24)
+        description: Package version (e.g. 0.1.26)
+        required: true
+      upstream_ref:
+        description: Upstream tag to build on (e.g. v0.1.15)
         required: true
 
 permissions:
@@ -35,24 +40,26 @@ jobs:
           ref: selfuse/commander
           path: overlay
 
-      - name: Check out upstream stable
-        uses: actions/checkout@v4
-        with:
-          repository: pingdotgg/t3code
-          ref: v0.1.14
-          path: build
-
-      - name: Resolve release tag and version
+      - name: Resolve release tag, version and upstream ref
         id: rel
         run: |
           set -euo pipefail
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             echo "tag=${{ inputs.release_tag }}" >> "$GITHUB_OUTPUT"
             echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+            echo "upstream_ref=${{ inputs.upstream_ref }}" >> "$GITHUB_OUTPUT"
           else
             echo "tag=$(python3 -c "import json;print(json.load(open('overlay/.github/commander-release.json'))['tag'])" )" >> "$GITHUB_OUTPUT"
             echo "version=$(python3 -c "import json;print(json.load(open('overlay/.github/commander-release.json'))['version'])" )" >> "$GITHUB_OUTPUT"
+            echo "upstream_ref=$(python3 -c "import json;print(json.load(open('overlay/.github/commander-release.json'))['upstream_ref'])" )" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Check out upstream stable
+        uses: actions/checkout@v4
+        with:
+          repository: pingdotgg/t3code
+          ref: ${{ steps.rel.outputs.upstream_ref }}
+          path: build
 
       - name: Overlay self-use files onto upstream tree
         run: |
@@ -116,13 +123,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ steps.rel.outputs.tag }}
           VERSION: ${{ steps.rel.outputs.version }}
+          UPSTREAM_REF: ${{ steps.rel.outputs.upstream_ref }}
         run: |
           set -euo pipefail
           asset="T3-Code-${VERSION}-commander-x64.zip"
           cp release/T3-Code-*-x64.zip "$asset"
           sha="$(sha256sum "$asset" | cut -d' ' -f1)"
           cat > notes.md <<EOF
-          Self-use commander build ${VERSION} (branch selfuse/commander, upstream v0.1.14 baseline).
+          Self-use commander build ${VERSION} (branch selfuse/commander, upstream ${UPSTREAM_REF} baseline).
 
           Includes the no-telemetry/anti-leak patches plus the local commander layer (task graph, evidence acceptance, dispatch runtime, effort-aware assignment, decision gates, profile launch bundles, discovery receipts, workspace metadata, follow-up delivery, schedules/heartbeats, background visibility and tool catalog shaping).
 
