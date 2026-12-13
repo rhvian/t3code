@@ -39,6 +39,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         reason: "unsupported",
       }),
     ),
+    // Never read the token file for the account email either.
+    accountEmail: Effect.undefined,
     // Sign-out removes any credential an earlier build copied for usage reads.
     clear: fs.remove(usageTokenPath, { force: true }).pipe(Effect.ignore),
   };

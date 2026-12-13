@@ -22,10 +22,12 @@ export class NpmRelease extends Context.Service<
 // Self-use build: no update phone-home. Release lookups always report "no
 // release" so clients never check npm for a newer T3 Code version.
 export const make = Effect.fn("NpmRelease.make")(function* () {
+  yield* Effect.void;
   return NpmRelease.of({
     get: Effect.fn("NpmRelease.get")(function* (input) {
       yield* decodeInput(input).pipe(
         Effect.mapError(
+          // oxlint-disable-next-line t3code/require-error-cause -- RPC wire error with no cause field; the reason already names the invalid input
           () => new ServerNpmReleaseError({ reason: "Invalid release version or track." }),
         ),
       );

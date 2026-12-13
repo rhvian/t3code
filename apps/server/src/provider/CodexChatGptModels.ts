@@ -13,5 +13,6 @@ export const chatGptModels = Effect.fn("chatGptModels")(function* (
   _accessToken: string,
   nativeModels: ReadonlyArray<ServerProviderModel>,
 ) {
+  yield* Effect.void;
   return [...nativeModels];
 });

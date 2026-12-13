@@ -31,6 +31,7 @@ describe("Antigravity usage limits", () => {
         const limits = yield* usage.probe;
 
         expect(limits.unavailable?.reason).toBe("unsupported");
+        expect(yield* usage.accountEmail).toBeUndefined();
         expect(
           yield* fs.exists(
             path.join(

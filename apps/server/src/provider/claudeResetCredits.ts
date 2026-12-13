@@ -45,7 +45,7 @@ const CedarEmber = Schema.Struct({
   grants: Schema.optional(Schema.Array(Schema.Unknown)),
   next_grant_id: Schema.optional(Schema.NullOr(Schema.String)),
 });
-const UsageResponse = Schema.Struct({
+const _UsageResponse = Schema.Struct({
   cedar_ember: Schema.optional(Schema.NullOr(Schema.Unknown)),
 });
 const decodeCedarEmber = Schema.decodeUnknownOption(CedarEmber);
@@ -213,6 +213,7 @@ export const readClaudeResetCredits = Effect.fn("readClaudeResetCredits")(functi
   _configDir: string,
   _version: string,
 ) {
+  yield* Effect.void;
   return undefined;
 });
 

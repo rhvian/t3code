@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import Migration0134 from "../persistence/Migrations/134_CommanderAssignments.ts";
+import Migration0144 from "../persistence/Migrations/144_CommanderAssignments.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as CommanderAssignmentStore from "./CommanderAssignmentStore.ts";
 
@@ -63,7 +63,7 @@ const assignment = {
 layer("CommanderAssignmentStore", (it) => {
   it.effect("persists assignments, dispatch receipts, and feedback", () =>
     Effect.gen(function* () {
-      yield* Migration0134;
+      yield* Migration0144;
       const store = yield* CommanderAssignmentStore.CommanderAssignmentStore;
       const now = "2026-12-03T00:00:00.000Z";
 

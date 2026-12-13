@@ -317,6 +317,7 @@ export const layer = Layer.effect(CursorUsageAccounts, make);
 // are never read or exchanged for account usage history.
 export const layerDisabled = Layer.succeed(CursorUsageAccounts, {
   scan: Effect.fn("CursorUsageAccounts.scan")(function* () {
+    yield* Effect.void;
     return [];
   }),
   awaitPersisted: Effect.void,
