@@ -959,6 +959,9 @@ export const OrchestratorMcpCommanderFeedback = Schema.Struct({
   failures: Schema.optional(Schema.Array(Schema.String)),
   externalActions: Schema.optional(Schema.Array(OrchestratorMcpCommanderExternalAction)),
   heartbeatAt: Schema.optional(Schema.String),
+  // Original request this report answers; a resumed worker's report stays bound to it.
+  originalRequestId: Schema.optional(Schema.String),
+  acknowledged: Schema.optional(Schema.Boolean),
 });
 export type OrchestratorMcpCommanderFeedback = typeof OrchestratorMcpCommanderFeedback.Type;
 
@@ -1251,9 +1254,13 @@ export const OrchestratorMcpCommanderFollowUp = Schema.Struct({
     "interrupted",
     "restarted",
     "rejected_stale_dispatch",
+    "rejected_unknown_assignment",
+    "already_settled",
   ]),
   prompt: Schema.String,
   supersedes: Schema.optional(Schema.String),
+  acknowledged: Schema.optional(Schema.Boolean),
+  guidance: Schema.optional(Schema.String),
 });
 export type OrchestratorMcpCommanderFollowUp = typeof OrchestratorMcpCommanderFollowUp.Type;
 
@@ -1501,6 +1508,9 @@ export const OrchestratorMcpCommanderDecisionGate = Schema.Struct({
   options: Schema.Array(Schema.String),
   status: Schema.Literals(["open", "resolved"]),
   resolution: Schema.optional(Schema.String),
+  // Unresolved worker choices go back to the requester, not the worker.
+  routedTo: Schema.optional(Schema.Literals(["requester", "commander"])),
+  originalRequestId: Schema.optional(Schema.String),
 });
 export type OrchestratorMcpCommanderDecisionGate = typeof OrchestratorMcpCommanderDecisionGate.Type;
 
@@ -1582,6 +1592,7 @@ export const OrchestratorMcpCommanderAssignmentState = Schema.Struct({
   workspaceState: Schema.optional(Schema.String),
   deliveryMode: Schema.optional(Schema.String),
   deliveryOutcome: Schema.optional(Schema.String),
+  reportAcknowledged: Schema.optional(Schema.Boolean),
   permissionState: Schema.optional(Schema.String),
   permissionReason: Schema.optional(Schema.String),
   heartbeatId: Schema.optional(Schema.String),

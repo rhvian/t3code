@@ -804,3 +804,65 @@ it("turns feedback into completed assignments and knowledge graph edges", () => 
     "feedback:recon:0->assignment:recon:reports_on",
   );
 });
+
+it("rejects empty success, routes choices to requester, and reports follow-up guidance", () => {
+  const plan = CommanderPlanner.planCommander({
+    planInput: {
+      goal: "Fix the failing parser test",
+      feedback: [
+        { assignmentId: "recon", status: "completed", summary: "  " },
+        {
+          assignmentId: "fix",
+          status: "needs_decision",
+          summary: "Keep the legacy fixture?",
+          originalRequestId: "req-1",
+        },
+      ],
+      followUps: [
+        { assignmentId: "recon", prompt: "Steer.", deliveryMode: "steer" },
+        { assignmentId: "ghost", prompt: "Anyone there?", deliveryMode: "interrupt" },
+        { assignmentId: "verify", prompt: "Stop.", deliveryMode: "interrupt" },
+      ],
+    },
+    capabilities,
+  });
+  assert.equal(
+    CommanderPlanner.acceptedAssignmentIds(plan, [
+      { assignmentId: "recon", status: "completed", summary: "" },
+    ]).has("recon"),
+    false,
+  );
+  assert.equal(plan.decisionGates[0]?.routedTo, "requester");
+  assert.equal(plan.decisionGates[0]?.originalRequestId, "req-1");
+  assert.equal(plan.followUps[0]?.acknowledged, true);
+  assert.include(plan.followUps[0]?.guidance ?? "", "current turn");
+  assert.equal(plan.followUps[1]?.deliveryOutcome, "rejected_unknown_assignment");
+  assert.equal(plan.followUps[1]?.acknowledged, false);
+  const replacement = plan.assignments.find((a) => a.id === "verify-followup-1");
+  assert.isDefined(replacement);
+  assert.notEqual(
+    replacement?.dispatchId,
+    plan.assignments.find((a) => a.id === "verify")?.dispatchId,
+  );
+});
+
+it("treats interrupt on a settled assignment as idempotent", () => {
+  const plan = CommanderPlanner.planCommander({
+    planInput: {
+      goal: "Fix the failing parser test",
+      feedback: [
+        {
+          assignmentId: "recon",
+          status: "completed",
+          summary: "Reproduced.",
+          tests: ["parser test failed"],
+        },
+      ],
+      followUps: [{ assignmentId: "recon", prompt: "Stop.", deliveryMode: "interrupt" }],
+    },
+    capabilities,
+  });
+  assert.equal(plan.followUps[0]?.deliveryOutcome, "already_settled");
+  assert.equal(plan.followUps[0]?.acknowledged, true);
+  assert.isUndefined(plan.assignments.find((a) => a.id === "recon-followup-1"));
+});

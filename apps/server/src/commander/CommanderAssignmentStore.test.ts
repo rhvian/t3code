@@ -290,10 +290,61 @@ layer("CommanderAssignmentStore", (it) => {
         ],
         now,
       });
+
       const stalled = yield* store.listAssignments("run-1");
       assert.equal(stalled[0]?.status, "stalled");
       assert.equal(stalled[0]?.sameErrorCount, 3);
       assert.include(stalled[0]?.stallReason ?? "", "Same error repeated");
+      // Empty success is not completion; unknown reports are dropped.
+      yield* store.recordFeedback({
+        runId: "run-1",
+        feedback: [
+          { assignmentId: "recon", status: "completed", summary: "" },
+          { assignmentId: "ghost", status: "completed", summary: "Done." },
+        ],
+        now,
+      });
+      const emptySuccess = yield* store.listAssignments("run-1");
+      assert.equal(emptySuccess[0]?.status, "needs_evidence");
+      assert.include(emptySuccess[0]?.failures.join(" ") ?? "", "Empty success");
+
+      // Idempotent stop on a settled assignment leaves status untouched.
+      yield* store.recordFeedback({
+        runId: "run-1",
+        feedback: [
+          {
+            assignmentId: "recon",
+            status: "completed",
+            summary: "Reproduced.",
+            evidence: ["parser test failed"],
+          },
+        ],
+        now,
+      });
+      yield* store.recordFollowUps({
+        runId: "run-1",
+        followUps: [
+          {
+            assignmentId: "recon",
+            dispatchId: "dispatch:run-1:recon:1",
+            deliveryMode: "interrupt",
+            deliveryOutcome: "interrupted",
+            prompt: "Stop.",
+          },
+          {
+            assignmentId: "ghost",
+            dispatchId: "dispatch:ghost",
+            deliveryMode: "interrupt",
+            deliveryOutcome: "interrupted",
+            prompt: "Stop.",
+          },
+        ],
+        now,
+      });
+      const afterStop = yield* store.listAssignments("run-1");
+      assert.equal(afterStop[0]?.status, "completed");
+      assert.equal(afterStop.length, 1);
+      assert.equal(CommanderAssignmentStore.feedbackFromRecords(afterStop)[0]?.acknowledged, true);
     }),
   );
 });

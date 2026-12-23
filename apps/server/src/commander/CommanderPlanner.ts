@@ -969,6 +969,12 @@ function evidenceSufficient(
   feedback: OrchestratorMcpCommanderFeedback,
 ): boolean {
   if (!isCompletedStatus(feedback.status)) return false;
+  const hasReceipt = (feedback.externalActions ?? []).some(
+    (action) => action.receipt !== undefined && action.receipt.trim().length > 0,
+  );
+  // Empty success (e.g. every input rejected upstream) is not completion.
+  if (feedback.summary.trim().length === 0 && !hasReceipt) return false;
+  if (hasReceipt) return true;
   const changed = feedback.changedFiles?.length ?? 0;
   const tests = feedback.tests?.length ?? 0;
   const evidence = feedback.evidence?.length ?? 0;
@@ -1112,6 +1118,10 @@ function decisionGates(
       options: ["按 commander 默认方案继续", "停止这个 assignment", "重新规划这一支"],
       status: resolution === undefined ? "open" : "resolved",
       ...(resolution === undefined ? {} : { resolution }),
+      routedTo: "requester" as const,
+      ...(item.originalRequestId === undefined
+        ? {}
+        : { originalRequestId: item.originalRequestId }),
     });
   }
   for (const item of stalledAssignments(planInput)) {
@@ -1136,11 +1146,54 @@ function followUpStates(
   assignments: ReadonlyArray<OrchestratorMcpCommanderAssignment>,
 ): OrchestratorMcpCommanderPlanResult["followUps"] {
   const byId = new Map(assignments.map((assignment) => [assignment.id, assignment]));
+  const settled = new Set(
+    (planInput.feedback ?? [])
+      .filter((item) =>
+        [
+          "completed",
+          "complete",
+          "passed",
+          "pass",
+          "done",
+          "success",
+          "failed",
+          "failure",
+          "error",
+          "errored",
+        ].includes(item.status.toLowerCase()),
+      )
+      .map((item) => item.assignmentId),
+  );
+  const guidanceFor = (outcome: string) =>
+    outcome === "queued"
+      ? "Queued for the worker's next turn; no action needed unless it stalls."
+      : outcome === "steered"
+        ? "Delivered into the current turn; wait for the worker's next report before steering again."
+        : outcome === "interrupted"
+          ? "Worker stopped; a fresh dispatch watermark starts with the follow-up assignment, prior evidence is not inherited."
+          : outcome === "restarted"
+            ? "Worker restarted under a fresh dispatch watermark; prior evidence is not inherited."
+            : outcome === "already_settled"
+              ? "Assignment already settled; stop is idempotent and changed nothing. Review its report instead."
+              : outcome === "rejected_unknown_assignment"
+                ? "No such assignment in this run; the reply was dropped. Check the assignment id and run."
+                : "Stale dispatch; the reply was dropped. Re-plan from the current dispatch id.";
   const states: Array<OrchestratorMcpCommanderPlanResult["followUps"][number]> = [];
   for (const item of planInput.followUps ?? []) {
     const assignment = byId.get(item.assignmentId);
-    if (assignment === undefined) continue;
     const deliveryMode = item.deliveryMode ?? "queue";
+    if (assignment === undefined) {
+      states.push({
+        assignmentId: item.assignmentId,
+        dispatchId: item.dispatchId ?? "unknown",
+        deliveryMode,
+        deliveryOutcome: "rejected_unknown_assignment",
+        prompt: item.prompt,
+        acknowledged: false,
+        guidance: guidanceFor("rejected_unknown_assignment"),
+      });
+      continue;
+    }
     if (item.dispatchId !== undefined && item.dispatchId !== assignment.dispatchId) {
       states.push({
         assignmentId: item.assignmentId,
@@ -1148,6 +1201,23 @@ function followUpStates(
         deliveryMode,
         deliveryOutcome: "rejected_stale_dispatch",
         prompt: item.prompt,
+        acknowledged: false,
+        guidance: guidanceFor("rejected_stale_dispatch"),
+      });
+      continue;
+    }
+    if (
+      (deliveryMode === "interrupt" || deliveryMode === "restart") &&
+      settled.has(item.assignmentId)
+    ) {
+      states.push({
+        assignmentId: item.assignmentId,
+        dispatchId: assignment.dispatchId,
+        deliveryMode,
+        deliveryOutcome: "already_settled",
+        prompt: item.prompt,
+        acknowledged: true,
+        guidance: guidanceFor("already_settled"),
       });
       continue;
     }
@@ -1169,6 +1239,8 @@ function followUpStates(
       deliveryMode,
       deliveryOutcome,
       prompt: item.prompt,
+      acknowledged: true,
+      guidance: guidanceFor(deliveryOutcome),
       ...((deliveryMode === "interrupt" || deliveryMode === "restart") && replacement !== undefined
         ? { supersedes: item.assignmentId }
         : {}),
@@ -1399,6 +1471,8 @@ function templatesWithRetries(
     if (item.deliveryMode !== "interrupt" && item.deliveryMode !== "restart") return [];
     const template = base.find((candidate) => candidate.id === item.assignmentId);
     if (template === undefined || retryIdByOriginal.has(template.id)) return [];
+    // Stop/interrupt on an already-settled assignment is idempotent: no replacement dispatch.
+    if (completed.has(template.id) || failed.has(template.id)) return [];
     const followUpId = `${template.id}-followup-1`;
     retryIdByOriginal.set(template.id, followUpId);
     return [

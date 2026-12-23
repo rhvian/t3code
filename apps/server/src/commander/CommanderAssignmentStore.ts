@@ -180,7 +180,10 @@ const decodeToolCatalog = Schema.decodeSync(Schema.fromJsonString(ToolCatalogPol
 const hasEvidence = (item: OrchestratorMcpCommanderFeedback) =>
   (item.changedFiles?.length ?? 0) > 0 ||
   (item.tests?.length ?? 0) > 0 ||
-  (item.evidence?.length ?? 0) > 0;
+  (item.evidence?.length ?? 0) > 0 ||
+  (item.externalActions ?? []).some(
+    (action) => action.receipt !== undefined && action.receipt.trim().length > 0,
+  );
 
 const normalizeStatus = (status: string) => {
   const lower = status.toLowerCase();
@@ -211,6 +214,7 @@ export function feedbackFromRecords(
             evidence: [...record.evidence],
             failures: [...record.failures],
             externalActions: [...record.externalActions],
+            acknowledged: record.dispatchStatus === "settled",
           },
         ],
   );
@@ -571,6 +575,16 @@ const make = Effect.gen(function* () {
                 const record = rows
                   .map(toRecord)
                   .find((candidate) => candidate.assignmentId === item.assignmentId);
+                if (record === undefined) {
+                  yield* event({
+                    runId: input.runId,
+                    assignmentId: item.assignmentId,
+                    eventType: "rejected_unknown_assignment",
+                    detail: item.summary,
+                    now: input.now,
+                  });
+                  return;
+                }
                 if (
                   item.dispatchId !== undefined &&
                   record?.dispatchId !== undefined &&
@@ -606,8 +620,14 @@ const make = Effect.gen(function* () {
                   return;
                 }
                 const normalized = normalizeStatus(item.status);
+                const emptySuccess =
+                  normalized === "completed" &&
+                  item.summary.trim().length === 0 &&
+                  !hasEvidence(item);
                 const nextStatus =
-                  normalized === "completed" && !hasEvidence(item) ? "needs_evidence" : normalized;
+                  normalized === "completed" && (!hasEvidence(item) || emptySuccess)
+                    ? "needs_evidence"
+                    : normalized;
                 const clearStall = nextStatus === "completed";
                 yield* sql`
                   UPDATE commander_assignments
@@ -617,7 +637,16 @@ const make = Effect.gen(function* () {
                     changed_files = ${encodeStringArray(redactCommanderStrings(item.changedFiles))},
                     tests = ${encodeStringArray(redactCommanderStrings(item.tests))},
                     evidence = ${encodeStringArray(redactCommanderStrings(item.evidence))},
-                    failures = ${encodeStringArray(redactCommanderStrings(item.failures))},
+                    failures = ${encodeStringArray(
+                      redactCommanderStrings(
+                        emptySuccess
+                          ? [
+                              ...(item.failures ?? []),
+                              "Empty success report: no summary or evidence; not accepted as completed.",
+                            ]
+                          : (item.failures ?? []),
+                      ),
+                    )},
                     external_actions = ${encodeUnknown((item.externalActions ?? []).map((action) => ({ ...action, ...(action.receipt === undefined ? {} : { receipt: redactCommanderText(action.receipt) }) })))},
                     stall_reason = CASE WHEN ${clearStall ? 1 : 0} = 1 THEN NULL ELSE stall_reason END,
                     same_error_count = CASE WHEN ${clearStall ? 1 : 0} = 1 THEN 0 ELSE same_error_count END,
@@ -793,7 +822,7 @@ const make = Effect.gen(function* () {
                     stall_reason = ${item.reason},
                     same_error_count = ${item.sameErrorCount},
                     dispatch_status = 'stalled',
-                    release_state = 'retained',
+                    release_state = CASE WHEN task_id IS NULL AND child_thread_id IS NULL THEN 'released' ELSE 'retained' END,
                     updated_at = ${input.now}
                   WHERE run_id = ${input.runId} AND assignment_id = ${item.assignmentId}
                 `;
@@ -818,12 +847,47 @@ const make = Effect.gen(function* () {
             input.followUps,
             (item) =>
               Effect.gen(function* () {
-                if (item.deliveryOutcome === "rejected_stale_dispatch") {
+                if (
+                  item.deliveryOutcome === "rejected_stale_dispatch" ||
+                  item.deliveryOutcome === "rejected_unknown_assignment"
+                ) {
                   yield* event({
                     runId: input.runId,
                     assignmentId: item.assignmentId,
                     eventType: "followup_rejected_stale_dispatch",
                     detail: item.prompt,
+                    now: input.now,
+                  });
+                  return;
+                }
+                const rows = yield* listRows({ runId: input.runId });
+                const existing = rows
+                  .map(toRecord)
+                  .find((candidate) => candidate.assignmentId === item.assignmentId);
+                if (existing === undefined) {
+                  yield* event({
+                    runId: input.runId,
+                    assignmentId: item.assignmentId,
+                    eventType: "followup_rejected_unknown_assignment",
+                    detail: item.prompt,
+                    now: input.now,
+                  });
+                  return;
+                }
+                if (
+                  item.deliveryOutcome === "already_settled" ||
+                  ((item.deliveryMode === "interrupt" || item.deliveryMode === "restart") &&
+                    (existing.dispatchStatus === "settled" ||
+                      existing.dispatchStatus === "superseded" ||
+                      existing.status === "completed" ||
+                      existing.status === "failed"))
+                ) {
+                  // Idempotent stop: record exists, no live runtime to stop, status untouched.
+                  yield* event({
+                    runId: input.runId,
+                    assignmentId: item.assignmentId,
+                    eventType: "followup_already_settled",
+                    detail: `${item.deliveryMode}:${item.prompt}`,
                     now: input.now,
                   });
                   return;

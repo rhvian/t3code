@@ -151,6 +151,7 @@ const toAssignmentState = (
   workspaceState: record.workspaceState,
   ...(record.deliveryMode === undefined ? {} : { deliveryMode: record.deliveryMode }),
   ...(record.deliveryOutcome === undefined ? {} : { deliveryOutcome: record.deliveryOutcome }),
+  reportAcknowledged: record.dispatchStatus === "settled" && record.summary !== undefined,
   ...(record.permissionState === undefined ? {} : { permissionState: record.permissionState }),
   ...(record.permissionReason === undefined ? {} : { permissionReason: record.permissionReason }),
   visibility: record.visibility,
