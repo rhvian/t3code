@@ -183,7 +183,14 @@ function getIconOption(
     // from inside app.asar, and an unloadable path leaves the window with a
     // blank icon (white taskbar button). Omit it so the window uses the exe
     // icon instead, which is the same black T3 icon.
-    onSome: (icon) => (platform === "win32" && icon.includes("app.asar") ? {} : { icon }),
+    onSome: (icon) => {
+      if (platform !== "win32") return { icon };
+      // icon.ico is asarUnpacked at build time; point Win32 at the real file.
+      const unpacked = icon.replace(/app\.asar(?=[\\/])/, "app.asar.unpacked");
+      return unpacked.includes("app.asar.unpacked") || !/app\.asar[\\/]/.test(icon)
+        ? { icon: unpacked }
+        : {};
+    },
   });
 }
 

@@ -49,3 +49,4 @@ packages/provider-opencode/src/server/usageLimits.ts
 packages/shared/src/otelEnvironment.test.ts
 packages/shared/src/otelEnvironment.ts
 packages/shared/src/t3McpToolPresentation.ts
+scripts/build-desktop-artifact.ts
