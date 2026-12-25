@@ -552,19 +552,34 @@ export const make = Effect.gen(function* () {
       return Option.none();
     }
 
-    if (environment.platform === "win32" && "icon" in iconOption) {
+    if (environment.platform === "win32") {
       // Taskbar button icon on Windows comes from the window's AppUserModel
       // identity, not just the BrowserWindow icon option: without explicit
       // app details Windows can fall back to a generic window icon for this
-      // portable (no shortcut) build. Name the real unpacked .ico file.
-      window.setIcon(iconOption.icon);
-      window.setAppDetails({
-        appId: environment.appUserModelId,
-        appIconPath: iconOption.icon,
-        appIconIndex: 0,
-        relaunchCommand: process.execPath,
-        relaunchDisplayName: environment.displayName,
-      });
+      // portable (no shortcut) build. Point the relaunch icon at the exe
+      // itself (its embedded icon resource is the same artwork) instead of
+      // the unpacked .ico, quote the relaunch command (the exe name and the
+      // extract folder can contain spaces), and re-apply on show: the
+      // window is created hidden, and the taskbar button only exists once
+      // it is shown. Only set a window icon that actually decoded; an
+      // empty image would blank the button instead of falling back.
+      const applyTaskbarIdentity = () => {
+        if (window.isDestroyed()) return;
+        if ("icon" in iconOption) {
+          const image = Electron.nativeImage.createFromPath(iconOption.icon);
+          if (!image.isEmpty()) window.setIcon(image);
+        }
+        window.setAppDetails({
+          appId: environment.appUserModelId,
+          appIconPath: process.execPath,
+          appIconIndex: 0,
+          relaunchCommand: `"${process.execPath}"`,
+          relaunchDisplayName: environment.displayName,
+        });
+      };
+      applyTaskbarIdentity();
+      window.once("ready-to-show", applyTaskbarIdentity);
+      window.on("show", applyTaskbarIdentity);
     }
 
     pendingMainReveals.set(window, Effect.void);
