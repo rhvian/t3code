@@ -552,6 +552,21 @@ export const make = Effect.gen(function* () {
       return Option.none();
     }
 
+    if (environment.platform === "win32" && "icon" in iconOption) {
+      // Taskbar button icon on Windows comes from the window's AppUserModel
+      // identity, not just the BrowserWindow icon option: without explicit
+      // app details Windows can fall back to a generic window icon for this
+      // portable (no shortcut) build. Name the real unpacked .ico file.
+      window.setIcon(iconOption.icon);
+      window.setAppDetails({
+        appId: environment.appUserModelId,
+        appIconPath: iconOption.icon,
+        appIconIndex: 0,
+        relaunchCommand: process.execPath,
+        relaunchDisplayName: environment.displayName,
+      });
+    }
+
     pendingMainReveals.set(window, Effect.void);
     yield* rendererHistory.register(window.webContents, { surface: "main" });
     if (environment.platform === "darwin") {
