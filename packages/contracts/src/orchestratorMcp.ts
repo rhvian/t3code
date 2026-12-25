@@ -1295,6 +1295,13 @@ export const OrchestratorMcpCommanderScheduleInput = Schema.Struct({
   enabled: Schema.optional(Schema.Boolean),
   archiveOnFinish: Schema.optional(Schema.Boolean),
   maxRuns: Schema.optional(Schema.Number),
+  quota: Schema.optional(
+    Schema.Struct({
+      usedPercent: Schema.Number,
+      resetsAt: Schema.optional(Schema.String),
+      readAt: Schema.String,
+    }),
+  ),
 });
 export type OrchestratorMcpCommanderScheduleInput =
   typeof OrchestratorMcpCommanderScheduleInput.Type;
@@ -1304,7 +1311,7 @@ export const OrchestratorMcpCommanderSchedule = Schema.Struct({
   cron: Schema.String,
   enabled: Schema.Boolean,
   nextRunId: Schema.String,
-  status: Schema.Literals(["scheduled", "disabled", "exhausted"]),
+  status: Schema.Literals(["scheduled", "disabled", "exhausted", "paused_quota"]),
   archiveOnFinish: Schema.Boolean,
 });
 export type OrchestratorMcpCommanderSchedule = typeof OrchestratorMcpCommanderSchedule.Type;
@@ -1902,6 +1909,47 @@ export const OrchestratorMcpDeleteScheduledTaskResult = Schema.Struct({
 });
 export type OrchestratorMcpDeleteScheduledTaskResult =
   typeof OrchestratorMcpDeleteScheduledTaskResult.Type;
+
+export const OrchestratorMcpCommanderInboxMessage = Schema.Struct({
+  id: Schema.String,
+  from: Schema.String,
+  kind: Schema.Literals(["report", "question"]),
+  text: Schema.String,
+  status: Schema.Literals(["pending", "answered", "archived"]),
+  repeats: Schema.Number,
+  createdAt: Schema.String,
+  updatedAt: Schema.String,
+});
+export type OrchestratorMcpCommanderInboxMessage = typeof OrchestratorMcpCommanderInboxMessage.Type;
+
+export const OrchestratorMcpCommanderInboxInput = Schema.Struct({
+  action: Schema.Literals(["post", "list", "answer", "archive"]),
+  from: Schema.optional(Schema.String.check(Schema.isMaxLength(256))),
+  kind: Schema.optional(Schema.Literals(["report", "question"])),
+  text: Schema.optional(Schema.String.check(Schema.isMaxLength(4_000))),
+  messageId: Schema.optional(Schema.String),
+});
+export type OrchestratorMcpCommanderInboxInput = typeof OrchestratorMcpCommanderInboxInput.Type;
+
+export const OrchestratorMcpCommanderInboxResult = Schema.Struct({
+  messages: Schema.Array(OrchestratorMcpCommanderInboxMessage),
+  pendingCount: Schema.Number,
+});
+export type OrchestratorMcpCommanderInboxResult = typeof OrchestratorMcpCommanderInboxResult.Type;
+
+export const OrchestratorMcpCommanderApprovalPreviewInput = Schema.Struct({
+  toolName: Schema.String.check(Schema.isMaxLength(256)),
+  toolInput: Schema.Unknown,
+});
+export type OrchestratorMcpCommanderApprovalPreviewInput =
+  typeof OrchestratorMcpCommanderApprovalPreviewInput.Type;
+
+export const OrchestratorMcpCommanderApprovalPreviewResult = Schema.Struct({
+  reads: Schema.Array(Schema.String),
+  writes: Schema.Array(Schema.String),
+});
+export type OrchestratorMcpCommanderApprovalPreviewResult =
+  typeof OrchestratorMcpCommanderApprovalPreviewResult.Type;
 
 export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFailure>()(
   "OrchestratorMcpFailure",

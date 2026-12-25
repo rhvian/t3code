@@ -11,6 +11,8 @@ const DIRECT_TOOLS: ReadonlySet<string> = new Set([
   "delegate_task",
   "commander_plan",
   "commander_dispatch",
+  "commander_inbox",
+  "commander_approval_preview",
   "task_status",
   TOOL_SEARCH,
 ]);

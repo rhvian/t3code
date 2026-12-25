@@ -7,7 +7,11 @@ import {
   OrchestratorMcpEnvironmentLinksResult,
   OrchestratorMcpEnvironmentUnlinkInput,
   OrchestratorMcpEnvironmentUnlinkResult,
+  OrchestratorMcpCommanderApprovalPreviewInput,
+  OrchestratorMcpCommanderApprovalPreviewResult,
   OrchestratorMcpCommanderDispatchResult,
+  OrchestratorMcpCommanderInboxInput,
+  OrchestratorMcpCommanderInboxResult,
   OrchestratorMcpCommanderPlanInput,
   OrchestratorMcpCommanderPlanResult,
   OrchestratorMcpThreadHandoffInput,
@@ -433,11 +437,40 @@ const EnvironmentUnlinkTool = Tool.make("t3_environment_unlink", {
   .annotate(Tool.Idempotent, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileLinksOff);
 
+const CommanderInboxTool = Tool.make("commander_inbox", {
+  description:
+    "Non-blocking agent inbox: post a report/question without interrupting the commander, list pending items, or mark one answered/archived. Repeats collapse.",
+  parameters: OrchestratorMcpCommanderInboxInput,
+  success: OrchestratorMcpCommanderInboxResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: commanderDispatchDependencies,
+})
+  .annotate(Tool.Title, "Commander agent inbox")
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+const CommanderApprovalPreviewTool = Tool.make("commander_approval_preview", {
+  description:
+    "List the files a tool call will read and write, for display on the approval card before answering.",
+  parameters: OrchestratorMcpCommanderApprovalPreviewInput,
+  success: OrchestratorMcpCommanderApprovalPreviewResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Preview approval file list")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
 export const OrchestratorToolkit = Toolkit.make(
   OrchestratorCapabilitiesTool,
   DelegateTaskTool,
   CommanderPlanTool,
   CommanderDispatchTool,
+  CommanderInboxTool,
+  CommanderApprovalPreviewTool,
   TaskStatusTool,
   TaskCancelTool,
   WorkflowStopTool,

@@ -25,6 +25,7 @@ import * as ThreadMetadataMcpService from "../../ThreadMetadataMcpService.ts";
 import * as CommanderPlanner from "../../../commander/CommanderPlanner.ts";
 import * as CommanderAssignmentStore from "../../../commander/CommanderAssignmentStore.ts";
 import { redactCommanderText } from "../../../commander/CommanderSecrets.ts";
+import { approvalFileList } from "../../../commander/CommanderKettu.ts";
 
 const hashText = (text: string) => {
   let hash = 5381;
@@ -189,6 +190,42 @@ const handlers = {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
       return yield* service.delegateTask(scope, input);
+    }),
+  ),
+  commander_inbox: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const store = yield* CommanderAssignmentStore.CommanderAssignmentStore;
+      const now = DateTime.formatIso(yield* DateTime.now);
+      const messages =
+        input.action === "post"
+          ? yield* store
+              .inboxPost({
+                id: `inbox:${hashText(`${input.from ?? "agent"}\0${input.text ?? ""}\0${now}`)}`,
+                from: input.from ?? "agent",
+                kind: input.kind ?? "report",
+                text: input.text ?? "",
+                now,
+              })
+              .pipe(Effect.mapError(storeFailure))
+          : input.action === "list"
+            ? yield* store.inboxList().pipe(Effect.mapError(storeFailure))
+            : yield* store
+                .inboxTransition({
+                  id: input.messageId ?? "",
+                  status: input.action === "answer" ? "answered" : "archived",
+                  now,
+                })
+                .pipe(Effect.mapError(storeFailure));
+      return {
+        messages: messages.map((message) => ({ ...message })),
+        pendingCount: messages.filter((message) => message.status === "pending").length,
+      };
+    }),
+  ),
+  commander_approval_preview: McpToolAccess.readsAsCaller((input) =>
+    Effect.sync(() => {
+      const files = approvalFileList(input.toolName, input.toolInput);
+      return { reads: [...files.reads], writes: [...files.writes] };
     }),
   ),
   commander_plan: McpToolAccess.readsAsCaller((input) =>

@@ -10,6 +10,7 @@ import type {
 } from "@t3tools/contracts";
 
 import { hasSecretShape, redactCommanderStrings, redactCommanderText } from "./CommanderSecrets.ts";
+import { quotaPauseDecision } from "./CommanderKettu.ts";
 
 interface TaskTemplate {
   readonly id: string;
@@ -1289,9 +1290,21 @@ function scheduleStates(
       status:
         item.maxRuns !== undefined && item.maxRuns <= 0
           ? ("exhausted" as const)
-          : enabled
-            ? ("scheduled" as const)
-            : ("disabled" as const),
+          : !enabled
+            ? ("disabled" as const)
+            : item.quota !== undefined &&
+                quotaPauseDecision(
+                  {
+                    usedPercent: item.quota.usedPercent,
+                    resetsAt: item.quota.resetsAt ?? null,
+                    readAt: item.quota.readAt,
+                  },
+                  planInput.discoveryCapturedAt === undefined
+                    ? Date.parse(item.quota.readAt)
+                    : Date.parse(planInput.discoveryCapturedAt),
+                ).pause
+              ? ("paused_quota" as const)
+              : ("scheduled" as const),
       archiveOnFinish: item.archiveOnFinish ?? true,
     };
   });

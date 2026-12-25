@@ -237,6 +237,11 @@ const T3_MCP_TOOL_DEFINITIONS = {
     ["Dispatch", "Dispatching", "Dispatched", "commander assignments"],
     "delegate",
   ),
+  commander_inbox: tool(["Check", "Checking", "Checked", "the agent inbox"], "delegate"),
+  commander_approval_preview: tool(
+    ["Preview", "Previewing", "Previewed", "approval files"],
+    "delegate",
+  ),
   task_status: tool(["Get", "Getting", "Got", "delegated task status"], "task-status"),
   task_cancel: tool(
     ["Cancel", "Canceling", "Requested cancellation of", "a delegated task"],

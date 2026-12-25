@@ -9,11 +9,15 @@ apps/server/src/cloud/npmRelease.test.ts
 apps/server/src/cloud/npmRelease.ts
 apps/server/src/commander/CommanderAssignmentStore.test.ts
 apps/server/src/commander/CommanderAssignmentStore.ts
+apps/server/src/commander/CommanderKettu.test.ts
+apps/server/src/commander/CommanderKettu.ts
 apps/server/src/commander/CommanderPlanner.test.ts
 apps/server/src/commander/CommanderPlanner.ts
 apps/server/src/commander/CommanderSecrets.ts
 apps/server/src/mcp/McpHttpServer.ts
 apps/server/src/mcp/McpToolExposure.ts
+apps/server/src/mcp/WorktreeMcpService.test.ts
+apps/server/src/mcp/WorktreeMcpService.ts
 apps/server/src/mcp/toolkits/orchestrator/handlers.ts
 apps/server/src/mcp/toolkits/orchestrator/tools.ts
 apps/server/src/persistence/Migrations.ts
@@ -27,6 +31,7 @@ apps/server/src/persistence/Migrations/171_CommanderWorkspace.ts
 apps/server/src/persistence/Migrations/172_CommanderFollowUpPermission.ts
 apps/server/src/persistence/Migrations/173_CommanderSchedulesHeartbeats.ts
 apps/server/src/persistence/Migrations/174_CommanderVisibilityToolCatalog.ts
+apps/server/src/persistence/Migrations/175_CommanderInbox.ts
 apps/server/src/provider/CodexChatGptModels.test.ts
 apps/server/src/provider/CodexChatGptModels.ts
 apps/server/src/provider/antigravityUsageLimits.test.ts
@@ -37,6 +42,7 @@ apps/server/src/relay/AgentAwarenessRelay.ts
 apps/server/src/server.ts
 apps/server/src/telemetry/AnalyticsService.ts
 apps/web/package.json
+apps/web/src/themeCss.ts
 docs/user/subagents.md
 docs/user/telemetry.md
 packages/contracts/package.json

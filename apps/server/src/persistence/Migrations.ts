@@ -507,6 +507,7 @@ const migrationEntries = [
     "CommanderVisibilityToolCatalog",
     () => import("./Migrations/174_CommanderVisibilityToolCatalog.ts"),
   ],
+  [175, "CommanderInbox", () => import("./Migrations/175_CommanderInbox.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

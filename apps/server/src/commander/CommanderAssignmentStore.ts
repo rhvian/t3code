@@ -21,6 +21,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
 
 import { redactCommanderStrings, redactCommanderText } from "./CommanderSecrets.ts";
+import { inboxPost, inboxTransition, type InboxMessage } from "./CommanderKettu.ts";
 
 export class CommanderAssignmentStoreError extends Schema.TaggedError<CommanderAssignmentStoreError>()(
   "CommanderAssignmentStoreError",
@@ -337,6 +338,22 @@ export class CommanderAssignmentStore extends Context.Service<
       ReadonlyArray<OrchestratorMcpCommanderHeartbeat>,
       CommanderAssignmentStoreError
     >;
+    readonly inboxList: () => Effect.Effect<
+      ReadonlyArray<InboxMessage>,
+      CommanderAssignmentStoreError
+    >;
+    readonly inboxPost: (input: {
+      readonly id: string;
+      readonly from: string;
+      readonly kind: "report" | "question";
+      readonly text: string;
+      readonly now: string;
+    }) => Effect.Effect<ReadonlyArray<InboxMessage>, CommanderAssignmentStoreError>;
+    readonly inboxTransition: (input: {
+      readonly id: string;
+      readonly status: "answered" | "archived";
+      readonly now: string;
+    }) => Effect.Effect<ReadonlyArray<InboxMessage>, CommanderAssignmentStoreError>;
   }
 >()("t3/commander/CommanderAssignmentStore") {}
 
@@ -398,6 +415,16 @@ const make = Effect.gen(function* () {
 
   const mapError = (operation: string) => (cause: unknown) =>
     new CommanderAssignmentStoreError({ operation, cause });
+
+  const loadInbox = () =>
+    sql`
+      SELECT message_id AS "id", sender AS "from", kind, text, status, repeats,
+        created_at AS "createdAt", updated_at AS "updatedAt"
+      FROM commander_inbox ORDER BY created_at, message_id
+    `.pipe(
+      Effect.map((rows) => rows as unknown as ReadonlyArray<InboxMessage>),
+      Effect.mapError(mapError("inboxList")),
+    );
 
   const event = (input: {
     readonly runId: string;
@@ -1096,6 +1123,43 @@ const make = Effect.gen(function* () {
         ),
         Effect.mapError(mapError("listHeartbeats")),
       );
+    }),
+
+    inboxList: Effect.fn("CommanderAssignmentStore.inboxList")(function () {
+      return loadInbox();
+    }),
+
+    inboxPost: Effect.fn("CommanderAssignmentStore.inboxPost")(function (input) {
+      return Effect.gen(function* () {
+        const current = yield* loadInbox();
+        const next = inboxPost(current, {
+          id: input.id,
+          from: input.from,
+          kind: input.kind,
+          text: redactCommanderText(input.text),
+          createdAt: input.now,
+        });
+        yield* sql`DELETE FROM commander_inbox`.pipe(Effect.mapError(mapError("inboxPost")));
+        for (const message of next) {
+          yield* sql`
+            INSERT INTO commander_inbox (message_id, sender, kind, text, status, repeats, created_at, updated_at)
+            VALUES (${message.id}, ${message.from}, ${message.kind}, ${message.text}, ${message.status}, ${message.repeats}, ${message.createdAt}, ${message.updatedAt})
+          `.pipe(Effect.mapError(mapError("inboxPost")));
+        }
+        return next;
+      });
+    }),
+
+    inboxTransition: Effect.fn("CommanderAssignmentStore.inboxTransition")(function (input) {
+      return Effect.gen(function* () {
+        const current = yield* loadInbox();
+        const next = inboxTransition(current, input.id, input.status, input.now);
+        yield* sql`
+          UPDATE commander_inbox SET status = ${input.status}, updated_at = ${input.now}
+          WHERE message_id = ${input.id} AND status = 'pending'
+        `.pipe(Effect.mapError(mapError("inboxTransition")));
+        return next;
+      });
     }),
   });
 });
