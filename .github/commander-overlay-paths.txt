@@ -2,6 +2,7 @@ README.md
 README.zh-CN.md
 apps/desktop/package.json
 apps/desktop/src/app/DesktopConfig.ts
+apps/desktop/src/app/DesktopEnvironment.ts
 apps/desktop/src/updates/updatesTestHarness.ts
 apps/desktop/src/window/DesktopWindow.ts
 apps/server/package.json
