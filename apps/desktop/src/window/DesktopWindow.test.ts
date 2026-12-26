@@ -146,6 +146,7 @@ function makeFakeBrowserWindow() {
       windowListeners.set(eventName, listener);
     }),
     restore: vi.fn(),
+    setAppDetails: vi.fn(),
     setBackgroundColor: vi.fn(),
     setAutoHideCursor: vi.fn(),
     setBounds: vi.fn(),
@@ -1154,6 +1155,20 @@ describe("DesktopWindow", () => {
         }).pipe(Effect.provide(layer));
 
         assert.equal(createdWindowOptions.length, 1);
+        if (platform === "win32") {
+          assert.isTrue(
+            vi
+              .mocked(fakeWindow.window.setAppDetails)
+              .mock.calls.some(
+                ([details]) =>
+                  details.appId === "com.t3tools.t3code.dev" &&
+                  details.appIconPath === process.execPath &&
+                  details.relaunchCommand === `"${process.execPath}"`,
+              ),
+          );
+        } else {
+          assert.isFalse(vi.mocked(fakeWindow.window.setAppDetails).mock.calls.length > 0);
+        }
         const overlay = createdWindowOptions[0]?.titleBarOverlay;
         assert.isObject(overlay);
         if (typeof overlay === "object") {

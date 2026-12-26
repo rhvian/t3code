@@ -185,7 +185,18 @@ function getIconOption(
   const ext = platform === "win32" ? "ico" : "png";
   return Option.match(iconPaths[ext], {
     onNone: () => ({}),
-    onSome: (icon) => ({ icon }),
+    // On Windows the icon path must be a real file: Win32 cannot load an icon
+    // from inside app.asar, and an unloadable path leaves the window with a
+    // blank icon (white taskbar button). Omit it so the window uses the exe
+    // icon instead, which is the same black T3 icon.
+    onSome: (icon) => {
+      if (platform !== "win32") return { icon };
+      // icon.ico is asarUnpacked at build time; point Win32 at the real file.
+      const unpacked = icon.replace(/app\.asar(?=[\\/])/, "app.asar.unpacked");
+      return unpacked.includes("app.asar.unpacked") || !/app\.asar[\\/]/.test(icon)
+        ? { icon: unpacked }
+        : {};
+    },
   });
 }
 
@@ -637,6 +648,28 @@ export const make = Effect.gen(function* () {
     }
 
     if (isWsl) WslImagePaste.trackWslImagePaste(window.webContents);
+    if (environment.platform === "win32") {
+      // Portable builds have no shortcut. Use the embedded exe icon and reapply
+      // the identity on show, when Windows creates the taskbar button.
+      const applyTaskbarIdentity = () => {
+        if (window.isDestroyed()) return;
+        if ("icon" in iconOption) {
+          const image = Electron.nativeImage.createFromPath(iconOption.icon);
+          if (!image.isEmpty()) window.setIcon(image);
+        }
+        window.setAppDetails({
+          appId: environment.appUserModelId,
+          appIconPath: process.execPath,
+          appIconIndex: 0,
+          relaunchCommand: `"${process.execPath}"`,
+          relaunchDisplayName: environment.displayName,
+        });
+      };
+      applyTaskbarIdentity();
+      window.once("ready-to-show", applyTaskbarIdentity);
+      window.on("show", applyTaskbarIdentity);
+    }
+
     pendingMainReveals.set(window, Effect.void);
     yield* rendererHistory.register(window.webContents, { surface: "main" });
     if (environment.platform === "darwin") {
@@ -1434,7 +1467,10 @@ export const make = Effect.gen(function* () {
       frame: false,
       center: true,
       show: false,
-      skipTaskbar: false,
+      // A transient splash must not own a taskbar button: it has no window
+      // icon, so it would show up as a blank white square until the main
+      // window takes over the button.
+      skipTaskbar: true,
       backgroundColor: getInitialWindowBackgroundColor(shouldUseDarkColors),
       title: environment.displayName,
       webPreferences: {
