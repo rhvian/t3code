@@ -400,6 +400,7 @@ export const isRelayTracingEnabled = (
   Config.all(sdkFlags).pipe(
     Effect.map(
       ({ t3, spec }) =>
+        T3CODE_TRUE.includes(env.T3CODE_TELEMETRY_ENABLED?.trim().toLowerCase() ?? "") &&
         resolveTelemetryStatus({ env, ...telemetry }).effectiveTier !== "off" &&
         !(t3.value ?? spec.value ?? false),
     ),

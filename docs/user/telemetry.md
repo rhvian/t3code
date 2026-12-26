@@ -1,6 +1,10 @@
 # Product usage data and diagnostics
 
-Choose **Off**, **Minimal** (the default), or **Full** for telemetry. Usage events do not include prompts, responses or file contents. You can include conversation text in an [agent feedback](#agent-feedback) report that you preview and approve.
+**This self-use build defaults to Off.** No collection host or key ships with it.
+To use your own compatible receiver, set both `T3CODE_TELEMETRY_HOST` and
+`T3CODE_TELEMETRY_ENABLED=true` before startup. The v2 client posts to
+`/v2/events` on that host without an API key. A saved tier alone cannot enable it.
+The following levels describe the upstream event format for opted-in installs.
 
 Change the level in **Settings → General → Privacy & telemetry** in the web and desktop apps. Settings lists a computer only when its level differs from this device. The mobile app has no level: the computer a phone is connected to sends the usage events, at that computer's level.
 
@@ -40,7 +44,7 @@ Each event has its own ID and timestamp. Minimal omits custom model names. No le
 Usage events use pseudonymous IDs.
 
 - **Install ID.** When telemetry is enabled, each server or desktop install creates a random ID in the `anonymous-id` file in its state directory (`~/.t3/userdata/anonymous-id` by default). Events carry a SHA-256 hash of it. Anyone with the raw ID and the stored events can match them.
-- **Device and account IDs.** As a client connects, it can give the host hashes of a random device ID and the signed-in T3 Connect account ID. The web and desktop apps do this only when their telemetry is on. The mobile app always does, and the host sends them on only at Minimal or Full. A host can also read its own linked account. The host sends these hashes to ingest only in a link event. Ingest replaces each with a keyed hash before storing or forwarding the event.
+- **Device and account IDs.** As a client connects, it can give the host hashes of a random device ID and the signed-in T3 Connect account ID. The web and desktop apps do this only when their telemetry is on. The mobile app always does, and the host sends them on only at Minimal or Full. A host can also read its own linked account. The host sends these hashes to ingest only in a link event. Only enable a receiver you trust with these identifiers.
 
 These IDs let us estimate how many people use T3 Code across devices. They link usage events from one install over time. T3 Code does not use your Claude, OpenAI, or other provider account to identify you.
 
@@ -87,26 +91,13 @@ Builds from before the three levels ignore the saved setting. Use `T3CODE_TELEME
 
 These go to a different place than usage events.
 
-- **T3 Connect connection diagnostics.** At Minimal and Full, the server, desktop and web apps send connection traces to the T3 Connect relay, which stores them in Axiom. They contain step timings, request paths, environment and thread IDs, error types, an app session ID, and the app version. They leave out addresses, logs, error messages, and stack frames. Off, the server environment variables above, or `T3CODE_OTEL_SDK_DISABLED` / `OTEL_SDK_DISABLED` stop them. Traces that are waiting to be sent when you choose Off are dropped.
-- **Mobile crash reports and connection traces.** The mobile app sends crash and error reports and its own connection traces through the T3 Connect relay to Axiom. Crash reports contain the error message, the stack trace, session and install IDs, app and device details, and startup and screen timing. **Send crash reports** and **Send connection traces** in **Settings → About T3 Code → Diagnostics** turn them off. A computer's telemetry level does not change them.
+- **T3 Connect connection diagnostics.** With explicit opt-in at Minimal and Full, the server, desktop and web apps send connection traces to the T3 Connect relay, which stores them in Axiom. They contain step timings, request paths, environment and thread IDs, error types, an app session ID, and the app version. They leave out addresses, logs, error messages, and stack frames. Off, the server environment variables above, or `T3CODE_OTEL_SDK_DISABLED` / `OTEL_SDK_DISABLED` stop them. Traces that are waiting to be sent when you choose Off are dropped.
+- **Mobile crash reports and connection traces.** Both switches default to off. Opted-in crash reports require a configured relay. Traces require an explicitly configured receiver, dataset and token. Crash reports contain the error message, the stack trace, session and install IDs, app and device details, and startup and screen timing. **Send crash reports** and **Send connection traces** in **Settings → About T3 Code → Diagnostics** turn them off. A computer's telemetry level does not change them.
 - **On-device crash details.** The phone can keep raw crash details, including error messages, on the device. **Copy crash report** in **Settings → About T3 Code → Diagnostics** copies them for you to share. Read the report before you share it.
 
-## Where data goes and how long we keep it
+## Where data goes and how long it is kept
 
-- **Current builds** send usage events to `ingest.t3.codes/v2/events`. The ingest service keeps only the fields it allows for each event and level. It does not store your IP address, location, network, or user agent with these events. Our network provider and the ingest service see your IP address to deliver requests and limit abuse.
-- **Older builds** use an earlier endpoint. For those events, the ingest service also stores IP address, city, region, country, timezone, network owner, and user agent. IP address, city, and user agent are set to expire after about 30 days, but this can take longer. The other fields stay with the event.
-- **Usage events** are set to expire five years after we receive them. Removal runs in the background, so it can take longer. Archive copies are cleaned in a separate pass after the same five years. The links between an install and its devices or account have no fixed expiry, because we need them to find your events when you ask for a copy or a deletion.
-- **PostHog.** Very old builds sent events directly to PostHog, and earlier events may still be there. The ingest service can also forward events to PostHog.
-- **Axiom** connection traces and mobile crash reports are set to expire after about 30 days.
-
-## Your data
-
-Email [privacy@t3.tools](mailto:privacy@t3.tools) to ask for a copy of your data or to delete it. Include:
-
-- the contents of the `anonymous-id` file from each computer that runs T3 Code,
-- your T3 Connect account email, if you signed in.
-
-We use these IDs to find your usage events. Mobile crash reports, connection traces and agent feedback reports do not carry these IDs, so we may not be able to find those reports.
+Your configured receiver controls retention and deletion. Check its policy before enabling delivery.
 
 ## Agent feedback
 
@@ -124,7 +115,9 @@ T3 Code keeps a copy of each report on your machine. See them with `t3 feedback 
 
 ## Agent activity for mobile notifications
 
-**Settings → Sharing & access → Publish agent activity** sends project and thread titles, model names, and turn status to the T3 Connect relay for [mobile notifications and live activities](./mobile-notifications.md). This is not telemetry, and the telemetry level does not change it. Turn it off on the host if you don't want it.
+Agent activity publishing is disabled in this self-use build: project/thread titles, model names,
+and turn status are never sent to the T3 Connect relay, whatever the **Publish agent activity**
+setting says.
 
 ## Export diagnostics to your own OpenTelemetry receiver
 

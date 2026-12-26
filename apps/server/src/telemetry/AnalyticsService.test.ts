@@ -44,6 +44,8 @@ type SentBatch = typeof SentBatch.Type;
 const decodeSentBatch = Schema.decodeSync(SentBatch);
 
 interface Harness {
+  readonly host?: string;
+  readonly optedIn?: boolean;
   readonly env?: NodeJS.ProcessEnv;
   readonly policy?: ManagedPolicyDocument;
   readonly settings?: Partial<Pick<Settings, "telemetryTier" | "telemetryTierUpdatedAt">>;
@@ -58,7 +60,15 @@ const sentBy = <E>(
   program: (
     analytics: AnalyticsService.AnalyticsService["Service"],
   ) => Effect.Effect<void, E, never>,
-  { env = {}, policy, settings = {}, statuses = [204], holdFirstSend }: Harness = {},
+  {
+    host = "http://localhost",
+    optedIn = true,
+    env = {},
+    policy,
+    settings = {},
+    statuses = [204],
+    holdFirstSend,
+  }: Harness = {},
 ) =>
   Effect.gen(function* () {
     const requests: Array<HttpClientRequest.HttpClientRequest> = [];
@@ -79,7 +89,8 @@ const sentBy = <E>(
               ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "t3-telemetry-" }),
               ConfigProvider.layer(
                 ConfigProvider.fromUnknown({
-                  T3CODE_TELEMETRY_HOST: "http://localhost",
+                  T3CODE_TELEMETRY_HOST: host,
+                  T3CODE_TELEMETRY_ENABLED: String(optedIn),
                   // A name its user chose; only the family may leave the machine.
                   WSL_DISTRO_NAME: "Acme-Client-Secret-Ubuntu",
                 }),
@@ -119,6 +130,21 @@ const TURN = {
 };
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService", (it) => {
+  it.effect("requires both a receiver and explicit consent even with a saved Full tier", () =>
+    Effect.gen(function* () {
+      for (const options of [{ host: "" }, { host: "  " }, { optedIn: false }]) {
+        const batches = yield* sentBy(
+          (analytics) =>
+            Effect.gen(function* () {
+              assert.equal((yield* analytics.status).effectiveTier, "off");
+              assert.isFalse(yield* analytics.record("provider.turn.completed", TURN));
+            }),
+          { ...options, settings: { telemetryTier: "full" } },
+        );
+        assert.deepEqual(batches, []);
+      }
+    }),
+  );
   it.effect("Minimal keeps only the listed fields and sends them in batches of one tier", () =>
     Effect.gen(function* () {
       const batches = yield* sentBy((analytics) =>
@@ -493,6 +519,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
           Layer.provide(
             Layer.mergeAll(
               ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "t3-telemetry-" }),
+              ConfigProvider.layer(
+                ConfigProvider.fromUnknown({
+                  T3CODE_TELEMETRY_HOST: "http://localhost",
+                  T3CODE_TELEMETRY_ENABLED: "true",
+                }),
+              ),
               Layer.succeed(HostProcess.Environment, {}),
               Layer.succeed(
                 HttpClient.HttpClient,
