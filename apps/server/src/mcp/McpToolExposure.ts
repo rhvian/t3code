@@ -9,6 +9,10 @@ export const TOOL_CALL = "tool_call";
 const DIRECT_TOOLS: ReadonlySet<string> = new Set([
   "orchestrator_capabilities",
   "delegate_task",
+  "commander_plan",
+  "commander_dispatch",
+  "commander_inbox",
+  "commander_approval_preview",
   "task_status",
   TOOL_SEARCH,
 ]);

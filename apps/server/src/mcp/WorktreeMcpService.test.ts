@@ -309,6 +309,16 @@ const makeHarness = (options: HarnessOptions = {}) => {
         currentBranch: () =>
           Effect.succeed(options.currentBranch === undefined ? "dev" : options.currentBranch),
         prepareWorktreeCheckout: () => Effect.succeed(Effect.succeed(null)),
+        localStatus: () =>
+          Effect.succeed({
+            isRepo: true,
+            hasPrimaryRemote: false,
+            isDefaultRef: false,
+            refName: null,
+            hasWorkingTreeChanges: false,
+            workingTree: { files: [], insertions: 0, deletions: 0 },
+          }),
+        upstreamDivergence: () => Effect.succeed(null),
         fetchWorktreeBaseCommit,
         createWorktree,
         removeWorktree,

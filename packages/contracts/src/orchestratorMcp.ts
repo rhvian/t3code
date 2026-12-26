@@ -1020,6 +1020,715 @@ export const OrchestratorMcpCapabilitiesResult = Schema.Struct({
 });
 export type OrchestratorMcpCapabilitiesResult = typeof OrchestratorMcpCapabilitiesResult.Type;
 
+export const OrchestratorMcpCommanderTaskKind = Schema.Literals([
+  "research",
+  "design",
+  "implementation",
+  "test",
+  "review",
+  "integration",
+  "documentation",
+  "general",
+]);
+export type OrchestratorMcpCommanderTaskKind = typeof OrchestratorMcpCommanderTaskKind.Type;
+
+export const OrchestratorMcpCommanderExternalAction = Schema.Struct({
+  kind: Schema.String,
+  idempotencyKey: Schema.String,
+  receipt: Schema.optional(Schema.String),
+});
+export type OrchestratorMcpCommanderExternalAction =
+  typeof OrchestratorMcpCommanderExternalAction.Type;
+
+export const OrchestratorMcpCommanderFeedback = Schema.Struct({
+  assignmentId: Schema.String,
+  dispatchId: Schema.optional(Schema.String),
+  status: Schema.String,
+  summary: Schema.String,
+  providerInstanceId: Schema.optional(ProviderInstanceId),
+  model: Schema.optional(Schema.String),
+  changedFiles: Schema.optional(Schema.Array(Schema.String)),
+  tests: Schema.optional(Schema.Array(Schema.String)),
+  evidence: Schema.optional(Schema.Array(Schema.String)),
+  failures: Schema.optional(Schema.Array(Schema.String)),
+  externalActions: Schema.optional(Schema.Array(OrchestratorMcpCommanderExternalAction)),
+  heartbeatAt: Schema.optional(Schema.String),
+  // Original request this report answers; a resumed worker's report stays bound to it.
+  originalRequestId: Schema.optional(Schema.String),
+  acknowledged: Schema.optional(Schema.Boolean),
+});
+export type OrchestratorMcpCommanderFeedback = typeof OrchestratorMcpCommanderFeedback.Type;
+
+export const OrchestratorMcpCommanderEffort = Schema.Literals(["low", "medium", "high", "max"]);
+export type OrchestratorMcpCommanderEffort = typeof OrchestratorMcpCommanderEffort.Type;
+
+export const OrchestratorMcpCommanderAgentPerformance = Schema.Struct({
+  providerInstanceId: ProviderInstanceId,
+  model: Schema.String,
+  kind: Schema.optional(OrchestratorMcpCommanderTaskKind),
+  successes: NonNegativeInt,
+  failures: NonNegativeInt,
+  lastOutcome: Schema.optional(Schema.String),
+  scopeTags: Schema.optional(Schema.Array(Schema.String)),
+  failureReasons: Schema.optional(Schema.Array(Schema.String)),
+  effort: Schema.optional(OrchestratorMcpCommanderEffort),
+});
+export type OrchestratorMcpCommanderAgentPerformance =
+  typeof OrchestratorMcpCommanderAgentPerformance.Type;
+
+export const OrchestratorMcpCommanderKnowledge = Schema.Struct({
+  id: Schema.String,
+  kind: Schema.String,
+  label: Schema.String,
+  detail: Schema.optional(Schema.String),
+});
+export type OrchestratorMcpCommanderKnowledge = typeof OrchestratorMcpCommanderKnowledge.Type;
+
+export const OrchestratorMcpCommanderBudget = Schema.Struct({
+  maxDispatches: Schema.optional(PositiveInt),
+  maxExecutions: Schema.optional(PositiveInt),
+  maxWakes: Schema.optional(PositiveInt),
+  maxSameError: Schema.optional(PositiveInt),
+});
+export type OrchestratorMcpCommanderBudget = typeof OrchestratorMcpCommanderBudget.Type;
+
+export const OrchestratorMcpCommanderStalledAssignment = Schema.Struct({
+  assignmentId: Schema.String,
+  reason: Schema.String,
+  sameErrorCount: NonNegativeInt,
+  waitingForInput: Schema.Boolean,
+});
+export type OrchestratorMcpCommanderStalledAssignment =
+  typeof OrchestratorMcpCommanderStalledAssignment.Type;
+
+export const OrchestratorMcpCommanderBudgetState = Schema.Struct({
+  maxDispatches: PositiveInt,
+  maxExecutions: PositiveInt,
+  maxWakes: PositiveInt,
+  maxSameError: PositiveInt,
+  executionsUsed: NonNegativeInt,
+  wakesUsed: NonNegativeInt,
+  exhausted: Schema.Boolean,
+  reason: Schema.optional(Schema.String),
+});
+export type OrchestratorMcpCommanderBudgetState = typeof OrchestratorMcpCommanderBudgetState.Type;
+
+export const OrchestratorMcpCommanderTieBreaker = Schema.Struct({
+  providerInstanceId: Schema.optional(ProviderInstanceId),
+  model: Schema.optional(Schema.String),
+  confidence: Schema.optional(Schema.Number),
+});
+export type OrchestratorMcpCommanderTieBreaker = typeof OrchestratorMcpCommanderTieBreaker.Type;
+
+export const OrchestratorMcpCommanderDecisionChoice = Schema.Struct({
+  assignmentId: Schema.String,
+  providerInstanceId: ProviderInstanceId,
+  model: Schema.String,
+  score: Schema.Number,
+  margin: Schema.Number,
+  source: Schema.Literals(["rules", "tie_breaker", "fallback"]),
+  contextHash: Schema.String,
+  latencyMs: NonNegativeInt,
+});
+export type OrchestratorMcpCommanderDecisionChoice =
+  typeof OrchestratorMcpCommanderDecisionChoice.Type;
+
+export const OrchestratorMcpCommanderWorkspaceInput = Schema.Struct({
+  issues: Schema.optional(Schema.Array(Schema.String)),
+  summary: Schema.optional(Schema.String),
+  notes: Schema.optional(Schema.String),
+  custom: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  archiveOnFinish: Schema.optional(Schema.Boolean),
+});
+export type OrchestratorMcpCommanderWorkspaceInput =
+  typeof OrchestratorMcpCommanderWorkspaceInput.Type;
+
+export const OrchestratorMcpCommanderWorkspaceState = Schema.Struct({
+  id: Schema.String,
+  metadata: Schema.Record(Schema.String, Schema.String),
+  archivePolicy: Schema.Literals(["archive_on_completion", "retain"]),
+  retainReason: Schema.optional(Schema.String),
+  archived: Schema.Boolean,
+});
+export type OrchestratorMcpCommanderWorkspaceState =
+  typeof OrchestratorMcpCommanderWorkspaceState.Type;
+
+export const OrchestratorMcpCommanderAssignmentWorkspace = Schema.Struct({
+  id: Schema.String,
+  isolation: Schema.Literals(["shared", "worktree"]),
+  archivePolicy: Schema.Literals(["archive_on_completion", "retain"]),
+});
+export type OrchestratorMcpCommanderAssignmentWorkspace =
+  typeof OrchestratorMcpCommanderAssignmentWorkspace.Type;
+
+export const OrchestratorMcpCommanderContextPack = Schema.Struct({
+  repoPath: Schema.optional(Schema.String),
+  branch: Schema.optional(Schema.String),
+  worktree: Schema.optional(Schema.Boolean),
+  instructions: Schema.optional(Schema.String),
+  allowedScope: Schema.optional(Schema.Array(Schema.String)),
+  verificationCommands: Schema.optional(Schema.Array(Schema.String)),
+  defaultReviewer: Schema.optional(Schema.String),
+  agentRoster: Schema.optional(Schema.Array(Schema.String)),
+});
+export type OrchestratorMcpCommanderContextPack = typeof OrchestratorMcpCommanderContextPack.Type;
+
+export const OrchestratorMcpCommanderToolCatalogPolicy = Schema.Struct({
+  mode: Schema.Literals(["default", "commander_no_dispatch", "custom"]),
+  hiddenTools: Schema.Array(Schema.String),
+  securityBoundary: Schema.Literal(false),
+});
+export type OrchestratorMcpCommanderToolCatalogPolicy =
+  typeof OrchestratorMcpCommanderToolCatalogPolicy.Type;
+
+export const OrchestratorMcpCommanderToolCatalogInput = Schema.Struct({
+  hiddenTools: Schema.optional(Schema.Array(Schema.String)),
+});
+export type OrchestratorMcpCommanderToolCatalogInput =
+  typeof OrchestratorMcpCommanderToolCatalogInput.Type;
+
+export const OrchestratorMcpCommanderAgentProfile = Schema.Struct({
+  profileId: Schema.optional(Schema.String),
+  name: Schema.optional(Schema.String),
+  notes: Schema.optional(Schema.String),
+  systemPrompt: Schema.optional(Schema.String),
+  modeId: Schema.optional(Schema.String),
+  thinkingOptionId: Schema.optional(Schema.String),
+  featureValues: Schema.optional(Schema.Array(ProviderOptionSelection)),
+  usageReportIds: Schema.optional(Schema.Array(Schema.String)),
+  visibility: Schema.optional(Schema.Literals(["foreground", "background"])),
+  toolCatalog: Schema.optional(OrchestratorMcpCommanderToolCatalogInput),
+  providerInstanceId: ProviderInstanceId,
+  model: Schema.optional(Schema.String),
+  capabilities: Schema.optional(Schema.Array(Schema.String)),
+  disabledKinds: Schema.optional(Schema.Array(OrchestratorMcpCommanderTaskKind)),
+  available: Schema.optional(Schema.Boolean),
+  unavailableReason: Schema.optional(Schema.String),
+  cost: Schema.optional(Schema.Number),
+  latencyMs: Schema.optional(NonNegativeInt),
+  supportedEfforts: Schema.optional(Schema.Array(OrchestratorMcpCommanderEffort)),
+  load: Schema.optional(Schema.Number),
+  queueDepth: Schema.optional(NonNegativeInt),
+  quotaRemaining: Schema.optional(Schema.Number),
+  scopes: Schema.optional(Schema.Array(Schema.String)),
+});
+export type OrchestratorMcpCommanderAgentProfile = typeof OrchestratorMcpCommanderAgentProfile.Type;
+
+export const OrchestratorMcpCommanderAgentRosterEntry = Schema.Struct({
+  profileId: Schema.optional(Schema.String),
+  profileName: Schema.optional(Schema.String),
+  profileNotes: Schema.optional(Schema.String),
+  systemPrompt: Schema.optional(Schema.String),
+  modeId: Schema.optional(Schema.String),
+  thinkingOptionId: Schema.optional(Schema.String),
+  featureValues: Schema.optional(Schema.Array(ProviderOptionSelection)),
+  usageReportIds: Schema.optional(Schema.Array(Schema.String)),
+  visibility: Schema.Literals(["foreground", "background"]),
+  toolCatalog: OrchestratorMcpCommanderToolCatalogPolicy,
+  providerInstanceId: ProviderInstanceId,
+  driverKind: ProviderDriverKind,
+  displayName: Schema.NullOr(Schema.String),
+  model: Schema.String,
+  capabilities: Schema.Array(Schema.String),
+  available: Schema.Boolean,
+  unavailableReason: Schema.optional(Schema.String),
+  cost: Schema.optional(Schema.Number),
+  latencyMs: Schema.optional(NonNegativeInt),
+  supportedEfforts: Schema.Array(OrchestratorMcpCommanderEffort),
+  load: Schema.optional(Schema.Number),
+  queueDepth: Schema.optional(NonNegativeInt),
+  quotaRemaining: Schema.optional(Schema.Number),
+  scopes: Schema.Array(Schema.String),
+  successes: NonNegativeInt,
+  failures: NonNegativeInt,
+  lastOutcome: Schema.optional(Schema.String),
+});
+export type OrchestratorMcpCommanderAgentRosterEntry =
+  typeof OrchestratorMcpCommanderAgentRosterEntry.Type;
+
+export const OrchestratorMcpCommanderDiscoveryModel = Schema.Struct({
+  id: Schema.String,
+  label: Schema.optional(Schema.String),
+  options: Schema.Array(OrchestratorMcpModelOption),
+  supportedEfforts: Schema.Array(OrchestratorMcpCommanderEffort),
+  usageReportIds: Schema.Array(Schema.String),
+});
+export type OrchestratorMcpCommanderDiscoveryModel =
+  typeof OrchestratorMcpCommanderDiscoveryModel.Type;
+
+export const OrchestratorMcpCommanderDiscoveryProvider = Schema.Struct({
+  providerInstanceId: ProviderInstanceId,
+  driverKind: ProviderDriverKind,
+  displayName: Schema.NullOr(Schema.String),
+  available: Schema.Boolean,
+  unavailableReason: Schema.optional(Schema.String),
+  runtimeModes: Schema.Array(RuntimeMode),
+  constraints: Schema.Array(Schema.String),
+  omittedModels: Schema.optional(NonNegativeInt),
+  models: Schema.Array(OrchestratorMcpCommanderDiscoveryModel),
+});
+export type OrchestratorMcpCommanderDiscoveryProvider =
+  typeof OrchestratorMcpCommanderDiscoveryProvider.Type;
+
+export const OrchestratorMcpCommanderDiscoverySnapshot = Schema.Struct({
+  capturedAt: Schema.String,
+  source: Schema.String,
+  credentialProbe: Schema.Boolean,
+  providers: Schema.Array(OrchestratorMcpCommanderDiscoveryProvider),
+});
+export type OrchestratorMcpCommanderDiscoverySnapshot =
+  typeof OrchestratorMcpCommanderDiscoverySnapshot.Type;
+
+export const OrchestratorMcpCommanderApprovalInput = Schema.Struct({
+  requestedLevel: Schema.optional(RuntimeMode),
+  parentLevel: Schema.optional(RuntimeMode),
+  engineCap: Schema.optional(RuntimeMode),
+  levelSource: Schema.optional(Schema.String),
+});
+export type OrchestratorMcpCommanderApprovalInput =
+  typeof OrchestratorMcpCommanderApprovalInput.Type;
+
+export const OrchestratorMcpCommanderApprovalState = Schema.Struct({
+  requestedLevel: RuntimeMode,
+  effectiveLevel: RuntimeMode,
+  levelSource: Schema.String,
+  engineCap: RuntimeMode,
+  downgraded: Schema.Boolean,
+  reason: Schema.String,
+});
+export type OrchestratorMcpCommanderApprovalState =
+  typeof OrchestratorMcpCommanderApprovalState.Type;
+
+export const OrchestratorMcpCommanderPlaybook = Schema.Struct({
+  name: Schema.String,
+  roles: Schema.optional(Schema.Array(Schema.String)),
+  promptTemplates: Schema.optional(Schema.Array(Schema.String)),
+  verificationCommands: Schema.optional(Schema.Array(Schema.String)),
+  routines: Schema.optional(
+    Schema.Array(Schema.Struct({ name: Schema.String, enabled: Schema.optional(Schema.Boolean) })),
+  ),
+  scripts: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        name: Schema.String,
+        content: Schema.optional(Schema.String),
+        executable: Schema.optional(Schema.Boolean),
+      }),
+    ),
+  ),
+});
+export type OrchestratorMcpCommanderPlaybook = typeof OrchestratorMcpCommanderPlaybook.Type;
+
+export const OrchestratorMcpCommanderDiffFeedback = Schema.Struct({
+  assignmentId: Schema.optional(Schema.String),
+  file: Schema.String,
+  lineStart: Schema.optional(PositiveInt),
+  lineEnd: Schema.optional(PositiveInt),
+  comment: Schema.String,
+  severity: Schema.optional(Schema.Literals(["blocking", "non_blocking"])),
+});
+export type OrchestratorMcpCommanderDiffFeedback = typeof OrchestratorMcpCommanderDiffFeedback.Type;
+
+export const OrchestratorMcpCommanderFollowUpInput = Schema.Struct({
+  assignmentId: Schema.String,
+  dispatchId: Schema.optional(Schema.String),
+  prompt: Schema.String,
+  deliveryMode: Schema.optional(Schema.Literals(["queue", "steer", "interrupt", "restart"])),
+});
+export type OrchestratorMcpCommanderFollowUpInput =
+  typeof OrchestratorMcpCommanderFollowUpInput.Type;
+
+export const OrchestratorMcpCommanderFollowUp = Schema.Struct({
+  assignmentId: Schema.String,
+  dispatchId: Schema.String,
+  deliveryMode: Schema.Literals(["queue", "steer", "interrupt", "restart"]),
+  deliveryOutcome: Schema.Literals([
+    "queued",
+    "steered",
+    "interrupted",
+    "restarted",
+    "rejected_stale_dispatch",
+    "rejected_unknown_assignment",
+    "already_settled",
+  ]),
+  prompt: Schema.String,
+  supersedes: Schema.optional(Schema.String),
+  acknowledged: Schema.optional(Schema.Boolean),
+  guidance: Schema.optional(Schema.String),
+});
+export type OrchestratorMcpCommanderFollowUp = typeof OrchestratorMcpCommanderFollowUp.Type;
+
+export const OrchestratorMcpCommanderPendingPermissionInput = Schema.Struct({
+  assignmentId: Schema.String,
+  dispatchId: Schema.optional(Schema.String),
+  requestedLevel: RuntimeMode,
+  effectiveLevel: Schema.optional(RuntimeMode),
+  reason: Schema.String,
+  expiresAt: Schema.optional(Schema.String),
+});
+export type OrchestratorMcpCommanderPendingPermissionInput =
+  typeof OrchestratorMcpCommanderPendingPermissionInput.Type;
+
+export const OrchestratorMcpCommanderPendingPermission = Schema.Struct({
+  assignmentId: Schema.String,
+  dispatchId: Schema.String,
+  requestedLevel: RuntimeMode,
+  effectiveLevel: RuntimeMode,
+  reason: Schema.String,
+  expiresAt: Schema.optional(Schema.String),
+  status: Schema.Literals(["waiting", "above_cap"]),
+});
+export type OrchestratorMcpCommanderPendingPermission =
+  typeof OrchestratorMcpCommanderPendingPermission.Type;
+
+export const OrchestratorMcpCommanderScheduleInput = Schema.Struct({
+  id: Schema.String,
+  cron: Schema.String,
+  goal: Schema.optional(Schema.String),
+  prompt: Schema.optional(Schema.String),
+  enabled: Schema.optional(Schema.Boolean),
+  archiveOnFinish: Schema.optional(Schema.Boolean),
+  maxRuns: Schema.optional(Schema.Number),
+  quota: Schema.optional(
+    Schema.Struct({
+      usedPercent: Schema.Number,
+      resetsAt: Schema.optional(Schema.String),
+      readAt: Schema.String,
+    }),
+  ),
+});
+export type OrchestratorMcpCommanderScheduleInput =
+  typeof OrchestratorMcpCommanderScheduleInput.Type;
+
+export const OrchestratorMcpCommanderSchedule = Schema.Struct({
+  id: Schema.String,
+  cron: Schema.String,
+  enabled: Schema.Boolean,
+  nextRunId: Schema.String,
+  status: Schema.Literals(["scheduled", "disabled", "exhausted", "paused_quota"]),
+  archiveOnFinish: Schema.Boolean,
+});
+export type OrchestratorMcpCommanderSchedule = typeof OrchestratorMcpCommanderSchedule.Type;
+
+export const OrchestratorMcpCommanderHeartbeatInput = Schema.Struct({
+  id: Schema.String,
+  assignmentId: Schema.String,
+  dispatchId: Schema.optional(Schema.String),
+  cron: Schema.String,
+  prompt: Schema.String,
+  expiresAt: Schema.optional(Schema.String),
+  maxWakes: Schema.optional(Schema.Number),
+  wakeCount: Schema.optional(Schema.Number),
+});
+export type OrchestratorMcpCommanderHeartbeatInput =
+  typeof OrchestratorMcpCommanderHeartbeatInput.Type;
+
+export const OrchestratorMcpCommanderHeartbeat = Schema.Struct({
+  id: Schema.String,
+  assignmentId: Schema.String,
+  dispatchId: Schema.String,
+  cron: Schema.String,
+  prompt: Schema.String,
+  status: Schema.Literals(["active", "expired", "rejected_stale_dispatch", "exhausted"]),
+  expiresAt: Schema.optional(Schema.String),
+  maxWakes: Schema.Number,
+  wakeCount: Schema.Number,
+});
+export type OrchestratorMcpCommanderHeartbeat = typeof OrchestratorMcpCommanderHeartbeat.Type;
+
+export const OrchestratorMcpCommanderDecisionResolution = Schema.Struct({
+  gateId: Schema.String,
+  resolution: Schema.String,
+});
+export type OrchestratorMcpCommanderDecisionResolution =
+  typeof OrchestratorMcpCommanderDecisionResolution.Type;
+
+export const OrchestratorMcpCommanderPlaybookImport = Schema.Struct({
+  accepted: Schema.Boolean,
+  rejectedReasons: Schema.Array(Schema.String),
+  preview: Schema.Array(Schema.String),
+  routinesPaused: Schema.Array(Schema.String),
+  scriptsDisabled: Schema.Array(Schema.String),
+});
+export type OrchestratorMcpCommanderPlaybookImport =
+  typeof OrchestratorMcpCommanderPlaybookImport.Type;
+
+export const OrchestratorMcpCommanderPlanInput = Schema.Struct({
+  runId: Schema.optional(Schema.String),
+  discoveryCapturedAt: Schema.optional(Schema.String),
+  discoverySource: Schema.optional(Schema.String),
+  goal: OrchestratorMcpPrompt,
+  context: Schema.optional(OrchestratorMcpPrompt),
+  constraints: Schema.optional(OrchestratorMcpPrompt),
+  maxParallel: Schema.optional(PositiveInt),
+  risk: Schema.optional(Schema.Literals(["low", "medium", "high"])),
+  feedback: Schema.optional(Schema.Array(OrchestratorMcpCommanderFeedback)),
+  knowledge: Schema.optional(Schema.Array(OrchestratorMcpCommanderKnowledge)),
+  priorGraph: Schema.optional(
+    Schema.Struct({
+      nodes: Schema.Array(
+        Schema.Struct({
+          id: Schema.String,
+          kind: Schema.String,
+          label: Schema.String,
+          detail: Schema.optional(Schema.String),
+        }),
+      ),
+      edges: Schema.Array(
+        Schema.Struct({ from: Schema.String, to: Schema.String, kind: Schema.String }),
+      ),
+    }),
+  ),
+  agentPerformance: Schema.optional(Schema.Array(OrchestratorMcpCommanderAgentPerformance)),
+  dispatchHeartbeats: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        assignmentId: Schema.String,
+        dispatchId: Schema.String,
+        heartbeatAt: Schema.String,
+        summary: Schema.optional(Schema.String),
+      }),
+    ),
+  ),
+  budget: Schema.optional(OrchestratorMcpCommanderBudget),
+  tieBreaker: Schema.optional(OrchestratorMcpCommanderTieBreaker),
+  contextPack: Schema.optional(OrchestratorMcpCommanderContextPack),
+  workspace: Schema.optional(OrchestratorMcpCommanderWorkspaceInput),
+  agentProfiles: Schema.optional(Schema.Array(OrchestratorMcpCommanderAgentProfile)),
+  dryRun: Schema.optional(Schema.Boolean),
+  approval: Schema.optional(OrchestratorMcpCommanderApprovalInput),
+  playbook: Schema.optional(OrchestratorMcpCommanderPlaybook),
+  diffFeedback: Schema.optional(Schema.Array(OrchestratorMcpCommanderDiffFeedback)),
+  decisionResolutions: Schema.optional(Schema.Array(OrchestratorMcpCommanderDecisionResolution)),
+  followUps: Schema.optional(Schema.Array(OrchestratorMcpCommanderFollowUpInput)),
+  pendingPermissions: Schema.optional(Schema.Array(OrchestratorMcpCommanderPendingPermissionInput)),
+  schedules: Schema.optional(Schema.Array(OrchestratorMcpCommanderScheduleInput)),
+  heartbeats: Schema.optional(Schema.Array(OrchestratorMcpCommanderHeartbeatInput)),
+  visibility: Schema.optional(Schema.Literals(["foreground", "background"])),
+});
+export type OrchestratorMcpCommanderPlanInput = typeof OrchestratorMcpCommanderPlanInput.Type;
+
+export const OrchestratorMcpCommanderAgent = Schema.Struct({
+  profileId: Schema.optional(Schema.String),
+  profileName: Schema.optional(Schema.String),
+  profileNotes: Schema.optional(Schema.String),
+  systemPrompt: Schema.optional(Schema.String),
+  requestedModeId: Schema.optional(Schema.String),
+  effectiveModeId: Schema.optional(Schema.String),
+  modeDowngraded: Schema.optional(Schema.Boolean),
+  thinkingOptionId: Schema.optional(Schema.String),
+  featureValues: Schema.optional(Schema.Array(ProviderOptionSelection)),
+  usageReportIds: Schema.optional(Schema.Array(Schema.String)),
+  fallbackReason: Schema.optional(Schema.String),
+  visibility: Schema.Literals(["foreground", "background"]),
+  toolCatalog: OrchestratorMcpCommanderToolCatalogPolicy,
+  providerInstanceId: ProviderInstanceId,
+  driverKind: ProviderDriverKind,
+  displayName: Schema.NullOr(Schema.String),
+  model: Schema.String,
+  reason: Schema.String,
+  requestedEffort: OrchestratorMcpCommanderEffort,
+  effectiveEffort: OrchestratorMcpCommanderEffort,
+  effortDowngraded: Schema.Boolean,
+  options: Schema.optional(Schema.Array(ProviderOptionSelection)),
+});
+export type OrchestratorMcpCommanderAgent = typeof OrchestratorMcpCommanderAgent.Type;
+
+export const OrchestratorMcpCommanderWorkerContract = Schema.Struct({
+  completion: Schema.String,
+  ask: Schema.String,
+  heartbeat: Schema.String,
+  evidence: Schema.Array(Schema.String),
+});
+export type OrchestratorMcpCommanderWorkerContract =
+  typeof OrchestratorMcpCommanderWorkerContract.Type;
+
+export const OrchestratorMcpCommanderAssignment = Schema.Struct({
+  id: Schema.String,
+  dispatchId: Schema.String,
+  title: Schema.String,
+  kind: OrchestratorMcpCommanderTaskKind,
+  role: OrchestratorMcpTaskRole,
+  attempt: PositiveInt,
+  supersedes: Schema.optional(Schema.String),
+  dependsOn: Schema.Array(Schema.String),
+  agent: OrchestratorMcpCommanderAgent,
+  isolation: Schema.Literals(["shared", "worktree"]),
+  visibility: Schema.Literals(["foreground", "background"]),
+  toolCatalog: OrchestratorMcpCommanderToolCatalogPolicy,
+  workspace: OrchestratorMcpCommanderAssignmentWorkspace,
+  prompt: Schema.String,
+  acceptance: Schema.Array(Schema.String),
+  verification: Schema.Array(Schema.String),
+  reportFormat: Schema.Array(Schema.String),
+  heartbeatIntervalMinutes: PositiveInt,
+  workerContract: OrchestratorMcpCommanderWorkerContract,
+});
+export type OrchestratorMcpCommanderAssignment = typeof OrchestratorMcpCommanderAssignment.Type;
+
+export const OrchestratorMcpCommanderKnowledgeNode = Schema.Struct({
+  id: Schema.String,
+  kind: Schema.String,
+  label: Schema.String,
+  detail: Schema.optional(Schema.String),
+});
+export type OrchestratorMcpCommanderKnowledgeNode =
+  typeof OrchestratorMcpCommanderKnowledgeNode.Type;
+
+export const OrchestratorMcpCommanderKnowledgeEdge = Schema.Struct({
+  from: Schema.String,
+  to: Schema.String,
+  kind: Schema.String,
+});
+export type OrchestratorMcpCommanderKnowledgeEdge =
+  typeof OrchestratorMcpCommanderKnowledgeEdge.Type;
+
+export const OrchestratorMcpCommanderAgentScore = Schema.Struct({
+  providerInstanceId: ProviderInstanceId,
+  model: Schema.String,
+  kind: OrchestratorMcpCommanderTaskKind,
+  score: Schema.Number,
+  reason: Schema.String,
+});
+export type OrchestratorMcpCommanderAgentScore = typeof OrchestratorMcpCommanderAgentScore.Type;
+
+export const OrchestratorMcpCommanderDispatch = Schema.Struct({
+  dispatchId: Schema.String,
+  assignmentId: Schema.String,
+  attempt: PositiveInt,
+  status: Schema.Literals(["planned", "active", "settled", "stalled"]),
+  heartbeatIntervalMinutes: PositiveInt,
+  releasePolicy: Schema.Literals(["release_on_completion", "retain_for_debug"]),
+});
+export type OrchestratorMcpCommanderDispatch = typeof OrchestratorMcpCommanderDispatch.Type;
+
+export const OrchestratorMcpCommanderDecisionGate = Schema.Struct({
+  id: Schema.String,
+  assignmentId: Schema.String,
+  question: Schema.String,
+  options: Schema.Array(Schema.String),
+  status: Schema.Literals(["open", "resolved"]),
+  resolution: Schema.optional(Schema.String),
+  // Unresolved worker choices go back to the requester, not the worker.
+  routedTo: Schema.optional(Schema.Literals(["requester", "commander"])),
+  originalRequestId: Schema.optional(Schema.String),
+});
+export type OrchestratorMcpCommanderDecisionGate = typeof OrchestratorMcpCommanderDecisionGate.Type;
+
+export const OrchestratorMcpCommanderInboxItem = Schema.Struct({
+  assignmentId: Schema.String,
+  status: Schema.Literals([
+    "needs_decision",
+    "needs_evidence",
+    "stalled",
+    "ready_for_review",
+    "permission_waiting",
+  ]),
+  question: Schema.String,
+  options: Schema.Array(Schema.String),
+  impact: Schema.String,
+  defaultAction: Schema.String,
+});
+export type OrchestratorMcpCommanderInboxItem = typeof OrchestratorMcpCommanderInboxItem.Type;
+
+export const OrchestratorMcpCommanderPlanResult = Schema.Struct({
+  goal: Schema.String,
+  summary: Schema.String,
+  assignments: Schema.Array(OrchestratorMcpCommanderAssignment),
+  dispatches: Schema.Array(OrchestratorMcpCommanderDispatch),
+  agentScores: Schema.Array(OrchestratorMcpCommanderAgentScore),
+  waves: Schema.Array(Schema.Array(Schema.String)),
+  knowledgeGraph: Schema.Struct({
+    nodes: Schema.Array(OrchestratorMcpCommanderKnowledgeNode),
+    edges: Schema.Array(OrchestratorMcpCommanderKnowledgeEdge),
+  }),
+  nextActions: Schema.Array(Schema.String),
+  budget: OrchestratorMcpCommanderBudgetState,
+  stalled: Schema.Array(OrchestratorMcpCommanderStalledAssignment),
+  decisionGates: Schema.Array(OrchestratorMcpCommanderDecisionGate),
+  inbox: Schema.Array(OrchestratorMcpCommanderInboxItem),
+  followUps: Schema.Array(OrchestratorMcpCommanderFollowUp),
+  pendingPermissions: Schema.Array(OrchestratorMcpCommanderPendingPermission),
+  schedules: Schema.Array(OrchestratorMcpCommanderSchedule),
+  heartbeats: Schema.Array(OrchestratorMcpCommanderHeartbeat),
+  backgroundAssignmentIds: Schema.Array(Schema.String),
+  decisionRouting: Schema.Array(OrchestratorMcpCommanderDecisionChoice),
+  contextPack: OrchestratorMcpCommanderContextPack,
+  agentRoster: Schema.Array(OrchestratorMcpCommanderAgentRosterEntry),
+  discovery: OrchestratorMcpCommanderDiscoverySnapshot,
+  workspace: OrchestratorMcpCommanderWorkspaceState,
+  controlSurface: Schema.Struct({
+    canPlan: Schema.Boolean,
+    canDispatch: Schema.Boolean,
+    canApprove: Schema.Boolean,
+    canDelete: Schema.Boolean,
+    canChangeCredentials: Schema.Boolean,
+    canChangeSecuritySettings: Schema.Boolean,
+    dryRunSupported: Schema.Boolean,
+  }),
+  approval: OrchestratorMcpCommanderApprovalState,
+  playbookImport: OrchestratorMcpCommanderPlaybookImport,
+});
+export type OrchestratorMcpCommanderPlanResult = typeof OrchestratorMcpCommanderPlanResult.Type;
+
+export const OrchestratorMcpCommanderAssignmentState = Schema.Struct({
+  assignmentId: Schema.String,
+  dispatchId: Schema.optional(Schema.String),
+  status: Schema.String,
+  attempt: PositiveInt,
+  supersedes: Schema.optional(Schema.String),
+  taskId: Schema.optional(NodeId),
+  childThreadId: Schema.optional(ThreadId),
+  summary: Schema.optional(Schema.String),
+  stallReason: Schema.optional(Schema.String),
+  sameErrorCount: Schema.optional(NonNegativeInt),
+  idempotencyKey: Schema.optional(Schema.String),
+  externalActions: Schema.optional(Schema.Array(OrchestratorMcpCommanderExternalAction)),
+  approval: Schema.optional(OrchestratorMcpCommanderApprovalState),
+  heartbeatAt: Schema.optional(Schema.String),
+  dispatchStatus: Schema.optional(Schema.String),
+  releaseState: Schema.optional(Schema.String),
+  workspaceId: Schema.optional(Schema.String),
+  workspaceArchivePolicy: Schema.optional(Schema.String),
+  workspaceState: Schema.optional(Schema.String),
+  deliveryMode: Schema.optional(Schema.String),
+  deliveryOutcome: Schema.optional(Schema.String),
+  reportAcknowledged: Schema.optional(Schema.Boolean),
+  permissionState: Schema.optional(Schema.String),
+  permissionReason: Schema.optional(Schema.String),
+  heartbeatId: Schema.optional(Schema.String),
+  heartbeatStatus: Schema.optional(Schema.String),
+  visibility: Schema.optional(Schema.String),
+  toolCatalog: Schema.optional(OrchestratorMcpCommanderToolCatalogPolicy),
+});
+export type OrchestratorMcpCommanderAssignmentState =
+  typeof OrchestratorMcpCommanderAssignmentState.Type;
+
+export const OrchestratorMcpCommanderDispatchResult = Schema.Struct({
+  runId: Schema.String,
+  dryRun: Schema.Boolean,
+  plan: OrchestratorMcpCommanderPlanResult,
+  assignments: Schema.Array(OrchestratorMcpCommanderAssignmentState),
+  dispatched: Schema.Array(
+    Schema.Struct({
+      assignmentId: Schema.String,
+      dispatchId: Schema.String,
+      taskId: NodeId,
+      childThreadId: Schema.NullOr(ThreadId),
+      status: OrchestratorMcpDelegatedTaskStatus,
+    }),
+  ),
+  deferred: Schema.Array(Schema.String),
+  failures: Schema.Array(
+    Schema.Struct({
+      assignmentId: Schema.String,
+      message: Schema.String,
+    }),
+  ),
+});
+export type OrchestratorMcpCommanderDispatchResult =
+  typeof OrchestratorMcpCommanderDispatchResult.Type;
+
 export const OrchestratorMcpScheduleTaskInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   projectId: OrchestratorMcpProjectTarget,
@@ -1294,6 +2003,47 @@ export const OrchestratorMcpDeleteScheduledTaskResult = Schema.Struct({
 });
 export type OrchestratorMcpDeleteScheduledTaskResult =
   typeof OrchestratorMcpDeleteScheduledTaskResult.Type;
+
+export const OrchestratorMcpCommanderInboxMessage = Schema.Struct({
+  id: Schema.String,
+  from: Schema.String,
+  kind: Schema.Literals(["report", "question"]),
+  text: Schema.String,
+  status: Schema.Literals(["pending", "answered", "archived"]),
+  repeats: Schema.Number,
+  createdAt: Schema.String,
+  updatedAt: Schema.String,
+});
+export type OrchestratorMcpCommanderInboxMessage = typeof OrchestratorMcpCommanderInboxMessage.Type;
+
+export const OrchestratorMcpCommanderInboxInput = Schema.Struct({
+  action: Schema.Literals(["post", "list", "answer", "archive"]),
+  from: Schema.optional(Schema.String.check(Schema.isMaxLength(256))),
+  kind: Schema.optional(Schema.Literals(["report", "question"])),
+  text: Schema.optional(Schema.String.check(Schema.isMaxLength(4_000))),
+  messageId: Schema.optional(Schema.String),
+});
+export type OrchestratorMcpCommanderInboxInput = typeof OrchestratorMcpCommanderInboxInput.Type;
+
+export const OrchestratorMcpCommanderInboxResult = Schema.Struct({
+  messages: Schema.Array(OrchestratorMcpCommanderInboxMessage),
+  pendingCount: Schema.Number,
+});
+export type OrchestratorMcpCommanderInboxResult = typeof OrchestratorMcpCommanderInboxResult.Type;
+
+export const OrchestratorMcpCommanderApprovalPreviewInput = Schema.Struct({
+  toolName: Schema.String.check(Schema.isMaxLength(256)),
+  toolInput: Schema.Unknown,
+});
+export type OrchestratorMcpCommanderApprovalPreviewInput =
+  typeof OrchestratorMcpCommanderApprovalPreviewInput.Type;
+
+export const OrchestratorMcpCommanderApprovalPreviewResult = Schema.Struct({
+  reads: Schema.Array(Schema.String),
+  writes: Schema.Array(Schema.String),
+});
+export type OrchestratorMcpCommanderApprovalPreviewResult =
+  typeof OrchestratorMcpCommanderApprovalPreviewResult.Type;
 
 export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFailure>()(
   "OrchestratorMcpFailure",

@@ -530,6 +530,33 @@ const migrationEntries = [
     () => import("./Migrations/184_LatestAuthoredMessageIndex.ts"),
   ],
   [185, "FewerEventIndexWrites", () => import("./Migrations/185_FewerEventIndexWrites.ts")],
+  [186, "CommanderAssignments", () => import("./Migrations/186_CommanderAssignments.ts")],
+  [
+    187,
+    "CommanderAssignmentEvidence",
+    () => import("./Migrations/187_CommanderAssignmentEvidence.ts"),
+  ],
+  [188, "CommanderAssignmentStall", () => import("./Migrations/188_CommanderAssignmentStall.ts")],
+  [189, "CommanderIdempotency", () => import("./Migrations/189_CommanderIdempotency.ts")],
+  [190, "CommanderApproval", () => import("./Migrations/190_CommanderApproval.ts")],
+  [191, "CommanderDispatchRuntime", () => import("./Migrations/191_CommanderDispatchRuntime.ts")],
+  [192, "CommanderWorkspace", () => import("./Migrations/192_CommanderWorkspace.ts")],
+  [
+    193,
+    "CommanderFollowUpPermission",
+    () => import("./Migrations/193_CommanderFollowUpPermission.ts"),
+  ],
+  [
+    194,
+    "CommanderSchedulesHeartbeats",
+    () => import("./Migrations/194_CommanderSchedulesHeartbeats.ts"),
+  ],
+  [
+    195,
+    "CommanderVisibilityToolCatalog",
+    () => import("./Migrations/195_CommanderVisibilityToolCatalog.ts"),
+  ],
+  [196, "CommanderInbox", () => import("./Migrations/196_CommanderInbox.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -613,12 +640,53 @@ const manifestNames = new Map<number, string>(migrationManifest);
 export const BUILD_MIGRATION_HEAD = Math.max(...migrationManifest.map(([id]) => id));
 type MigrationRow = { readonly id: number; readonly name: string };
 
+// Commander migrations are renumbered 186-196 (upstream v0.1.18 owns through 185).
+// Legacy commander ledger rows (ids 120-129, 131-153, 165-175) are ignored by the history
+// check and deleted before migrating so shadowed upstream and idempotent
+// commander migrations run and re-record.
+const LEGACY_COMMANDER_MIGRATION_NAMES: ReadonlySet<string> = new Set([
+  "CommanderInbox",
+  "CommanderAssignments",
+  "CommanderAssignmentEvidence",
+  "CommanderAssignmentStall",
+  "CommanderIdempotency",
+  "CommanderApproval",
+  "CommanderDispatchRuntime",
+  "CommanderWorkspace",
+  "CommanderFollowUpPermission",
+  "CommanderSchedulesHeartbeats",
+  "CommanderVisibilityToolCatalog",
+]);
+const isLegacyCommanderMigration = ({ id, name }: MigrationRow) =>
+  LEGACY_COMMANDER_MIGRATION_NAMES.has(name) &&
+  ((id >= 120 && id <= 129) || (id >= 131 && id <= 153) || (id >= 165 && id <= 175));
+
+const reconcileLegacyCommanderMigrations = Effect.fn("reconcileLegacyCommanderMigrations")(
+  function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const tables = yield* sql`
+      SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
+    `;
+    if (tables.length === 0) return;
+    const recorded = yield* sql<MigrationRow>`
+      SELECT migration_id AS id, name FROM effect_sql_migrations
+    `;
+    if (!recorded.some(isLegacyCommanderMigration)) return;
+    yield* sql`
+      DELETE FROM effect_sql_migrations
+      WHERE ((migration_id BETWEEN 120 AND 129) OR (migration_id BETWEEN 131 AND 153) OR (migration_id BETWEEN 165 AND 175))
+        AND name IN ${sql.in([...LEGACY_COMMANDER_MIGRATION_NAMES])}
+    `;
+  },
+);
+
 // A track switch is safe only when this build knows the recorded V2 history. Older
 // databases can have site-local migrations before V2, so those remain warnings.
 export function checkMigrationHistory(
-  recorded: ReadonlyArray<MigrationRow>,
+  recordedAll: ReadonlyArray<MigrationRow>,
   throughId = BUILD_MIGRATION_HEAD,
 ) {
+  const recorded = recordedAll.filter((row) => !isLegacyCommanderMigration(row));
   const unknown = recorded.findLast(
     ({ id }) => id >= FIRST_V2_MIGRATION_ID && !manifestNames.has(id),
   );
@@ -709,6 +777,7 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   toMigrationInclusive,
 }: RunMigrationsOptions = {}) {
   const progress = yield* Effect.serviceOption(DatabaseMigrationProgress.DatabaseMigrationProgress);
+  yield* reconcileLegacyCommanderMigrations();
   const { latest: latestRecordedId, preview } = yield* checkMigrations(toMigrationInclusive);
   // The desktop waits past its readiness budget until the finished line follows this one.
   if (preview || latestRecordedId < (toMigrationInclusive ?? BUILD_MIGRATION_HEAD)) {

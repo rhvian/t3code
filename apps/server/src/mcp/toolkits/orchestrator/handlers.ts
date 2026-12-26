@@ -1,6 +1,14 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { NodeId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  OrchestratorMcpFailure,
+  type OrchestratorMcpCommanderDispatchResult,
+  type OrchestratorMcpCommanderFeedback,
+  type OrchestratorMcpCommanderPlanInput,
+} from "@t3tools/contracts/orchestratorMcp";
 import { OrchestratorToolkit } from "./tools.ts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
@@ -13,6 +21,148 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as ToolFailures from "../../ToolFailures.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as ThreadMetadataMcpService from "../../ThreadMetadataMcpService.ts";
+import * as CommanderPlanner from "../../../commander/CommanderPlanner.ts";
+import * as CommanderAssignmentStore from "../../../commander/CommanderAssignmentStore.ts";
+import { redactCommanderText } from "../../../commander/CommanderSecrets.ts";
+import { approvalFileList } from "../../../commander/CommanderKettu.ts";
+
+const hashText = (text: string) => {
+  let hash = 5381;
+  for (let index = 0; index < text.length; index += 1) {
+    hash = ((hash << 5) + hash + text.charCodeAt(index)) >>> 0;
+  }
+  return hash.toString(36);
+};
+
+const commanderRequestId = (runId: string, assignmentId: string, prompt: string) =>
+  `commander:${hashText(runId)}:${assignmentId}:${hashText(prompt)}`;
+
+const commanderRunId = (
+  scope: McpInvocationContext.McpThreadInvocationScope,
+  input: OrchestratorMcpCommanderPlanInput,
+) =>
+  input.runId ??
+  `commander:${scope.environmentId}:${scope.thread.threadId}:${hashText(
+    [input.goal, input.context ?? "", input.constraints ?? "", input.risk ?? ""].join("\0"),
+  )}`;
+
+const filterStaleDispatchFeedback = (
+  records: ReadonlyArray<CommanderAssignmentStore.CommanderAssignmentRecord>,
+  feedback: ReadonlyArray<OrchestratorMcpCommanderFeedback> | undefined,
+) => {
+  const dispatchByAssignment = new Map(
+    records.flatMap((record) =>
+      record.dispatchId === undefined ? [] : [[record.assignmentId, record.dispatchId] as const],
+    ),
+  );
+  return (feedback ?? []).filter((item) => {
+    const current = dispatchByAssignment.get(item.assignmentId);
+    return current === undefined || item.dispatchId === undefined || item.dispatchId === current;
+  });
+};
+
+const mergeFeedback = (
+  stored: ReadonlyArray<OrchestratorMcpCommanderFeedback>,
+  incoming: ReadonlyArray<OrchestratorMcpCommanderFeedback> | undefined,
+) => {
+  const byAssignment = new Map<string, OrchestratorMcpCommanderFeedback>();
+  for (const item of stored) byAssignment.set(item.assignmentId, item);
+  for (const item of incoming ?? []) {
+    const prior = byAssignment.get(item.assignmentId);
+    const externalByKey = new Map(
+      [...(prior?.externalActions ?? []), ...(item.externalActions ?? [])].map((action) => [
+        action.idempotencyKey,
+        action,
+      ]),
+    );
+    byAssignment.set(item.assignmentId, {
+      ...item,
+      externalActions: [...externalByKey.values()],
+    });
+  }
+  return [...byAssignment.values()];
+};
+
+const derivePerformance = (
+  records: ReadonlyArray<CommanderAssignmentStore.CommanderAssignmentRecord>,
+): OrchestratorMcpCommanderPlanInput["agentPerformance"] => {
+  const byAgent = new Map<
+    string,
+    {
+      providerInstanceId: CommanderAssignmentStore.CommanderAssignmentRecord["agent"]["providerInstanceId"];
+      model: string;
+      kind: CommanderAssignmentStore.CommanderAssignmentRecord["kind"];
+      successes: number;
+      failures: number;
+      lastOutcome: string;
+      scopeTags: Array<string>;
+      failureReasons: Array<string>;
+    }
+  >();
+  for (const record of records) {
+    if (record.status !== "completed" && record.status !== "failed") continue;
+    const key = `${record.agent.providerInstanceId}:${record.agent.model}:${record.kind}`;
+    const current = byAgent.get(key) ?? {
+      providerInstanceId: record.agent.providerInstanceId,
+      model: record.agent.model,
+      kind: record.kind,
+      successes: 0,
+      failures: 0,
+      lastOutcome: record.status,
+      scopeTags: [],
+      failureReasons: [],
+    };
+    if (record.status === "completed") current.successes += 1;
+    if (record.status === "failed") current.failures += 1;
+    current.lastOutcome = record.status;
+    current.scopeTags.push(
+      record.kind,
+      ...record.changedFiles.map((file) => file.split("/").slice(0, -1).join("/") || file),
+    );
+    current.failureReasons.push(...record.failures);
+    byAgent.set(key, current);
+  }
+  return [...byAgent.values()];
+};
+
+const toAssignmentState = (
+  record: CommanderAssignmentStore.CommanderAssignmentRecord,
+): OrchestratorMcpCommanderDispatchResult["assignments"][number] => ({
+  assignmentId: record.assignmentId,
+  ...(record.dispatchId === undefined ? {} : { dispatchId: record.dispatchId }),
+  status: record.status,
+  attempt: record.attempt,
+  ...(record.supersedes === undefined ? {} : { supersedes: record.supersedes }),
+  ...(record.taskId === undefined ? {} : { taskId: NodeId.make(record.taskId) }),
+  ...(record.childThreadId === undefined
+    ? {}
+    : { childThreadId: ThreadId.make(record.childThreadId) }),
+  ...(record.summary === undefined ? {} : { summary: record.summary }),
+  ...(record.stallReason === undefined ? {} : { stallReason: record.stallReason }),
+  sameErrorCount: record.sameErrorCount,
+  ...(record.idempotencyKey === undefined ? {} : { idempotencyKey: record.idempotencyKey }),
+  externalActions: [...record.externalActions],
+  ...(record.approval === undefined ? {} : { approval: record.approval }),
+  ...(record.heartbeatAt === undefined ? {} : { heartbeatAt: record.heartbeatAt }),
+  dispatchStatus: record.dispatchStatus,
+  releaseState: record.releaseState,
+  ...(record.workspaceId === undefined ? {} : { workspaceId: record.workspaceId }),
+  workspaceArchivePolicy: record.workspaceArchivePolicy,
+  workspaceState: record.workspaceState,
+  ...(record.deliveryMode === undefined ? {} : { deliveryMode: record.deliveryMode }),
+  ...(record.deliveryOutcome === undefined ? {} : { deliveryOutcome: record.deliveryOutcome }),
+  reportAcknowledged: record.dispatchStatus === "settled" && record.summary !== undefined,
+  ...(record.permissionState === undefined ? {} : { permissionState: record.permissionState }),
+  ...(record.permissionReason === undefined ? {} : { permissionReason: record.permissionReason }),
+  visibility: record.visibility,
+  toolCatalog: record.toolCatalog,
+});
+
+const storeFailure = (error: CommanderAssignmentStore.CommanderAssignmentStoreError) =>
+  new OrchestratorMcpFailure({
+    code: "orchestration_error",
+    message: `Commander assignment store failed during ${error.operation}.`,
+  });
 
 // A linked machine with Thread groups on answers with groups; this machine's setting still decides.
 const withoutGroup = <T extends { readonly group?: unknown }>({ group: _, ...thread }: T) => thread;
@@ -36,6 +186,326 @@ const handlers = {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
       return yield* service.delegateTask(scope, input);
+    }),
+  ),
+  commander_inbox: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const store = yield* CommanderAssignmentStore.CommanderAssignmentStore;
+      const now = DateTime.formatIso(yield* DateTime.now);
+      const messages =
+        input.action === "post"
+          ? yield* store
+              .inboxPost({
+                id: `inbox:${hashText(`${input.from ?? "agent"}\0${input.text ?? ""}\0${now}`)}`,
+                from: input.from ?? "agent",
+                kind: input.kind ?? "report",
+                text: input.text ?? "",
+                now,
+              })
+              .pipe(Effect.mapError(storeFailure))
+          : input.action === "list"
+            ? yield* store.inboxList().pipe(Effect.mapError(storeFailure))
+            : yield* store
+                .inboxTransition({
+                  id: input.messageId ?? "",
+                  status: input.action === "answer" ? "answered" : "archived",
+                  now,
+                })
+                .pipe(Effect.mapError(storeFailure));
+      return {
+        messages: messages.map((message) => ({ ...message })),
+        pendingCount: messages.filter((message) => message.status === "pending").length,
+      };
+    }),
+  ),
+  commander_approval_preview: McpToolAccess.readsAsCaller((input) =>
+    Effect.sync(() => {
+      const files = approvalFileList(input.toolName, input.toolInput);
+      return { reads: [...files.reads], writes: [...files.writes] };
+    }),
+  ),
+  commander_plan: McpToolAccess.readsAsCaller((input) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const capabilities = yield* service.capabilities(scope, {});
+      return CommanderPlanner.planCommander({ planInput: input, capabilities });
+    }),
+  ),
+  commander_dispatch: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const store = yield* CommanderAssignmentStore.CommanderAssignmentStore;
+      const threadScope = yield* McpInvocationContext.requireThreadScope(
+        scope,
+        "commander_dispatch",
+      );
+      const callerAssignment = yield* store
+        .getAssignmentByChildThread(threadScope.thread.threadId)
+        .pipe(Effect.mapError(storeFailure));
+      if (callerAssignment?.toolCatalog.hiddenTools.includes("commander_dispatch") === true) {
+        return yield* new OrchestratorMcpFailure({
+          code: "orchestration_error",
+          message: "commander_dispatch is hidden for this worker by tool catalog shaping.",
+        });
+      }
+      const capabilities = yield* service.capabilities(scope, {});
+      const runId = commanderRunId(threadScope, input);
+      const now = DateTime.formatIso(yield* DateTime.now);
+      if (input.dryRun === true) {
+        const plan = CommanderPlanner.planCommander({
+          planInput: { ...input, runId },
+          capabilities,
+        });
+        const completed = CommanderPlanner.acceptedAssignmentIds(plan, input.feedback);
+        const ready = CommanderPlanner.readyAssignments(plan, completed, input.maxParallel);
+        return {
+          runId,
+          dryRun: true,
+          plan,
+          assignments: plan.assignments.map((assignment) => ({
+            assignmentId: assignment.id,
+            dispatchId: assignment.dispatchId,
+            status: completed.has(assignment.id) ? "completed" : "planned",
+            attempt: assignment.attempt,
+            ...(assignment.supersedes === undefined ? {} : { supersedes: assignment.supersedes }),
+            dispatchStatus: completed.has(assignment.id) ? "settled" : "planned",
+            releaseState: completed.has(assignment.id) ? "released" : "retained",
+            workspaceId: assignment.workspace.id,
+            workspaceArchivePolicy: assignment.workspace.archivePolicy,
+            workspaceState:
+              completed.has(assignment.id) &&
+              assignment.workspace.archivePolicy === "archive_on_completion"
+                ? "archived"
+                : "retained",
+            visibility: assignment.visibility,
+            toolCatalog: assignment.toolCatalog,
+            ...(plan.followUps.find((item) => item.assignmentId === assignment.id) === undefined
+              ? {}
+              : {
+                  deliveryMode: plan.followUps.find((item) => item.assignmentId === assignment.id)
+                    ?.deliveryMode,
+                  deliveryOutcome: plan.followUps.find(
+                    (item) => item.assignmentId === assignment.id,
+                  )?.deliveryOutcome,
+                }),
+            ...(plan.pendingPermissions.find((item) => item.assignmentId === assignment.id) ===
+            undefined
+              ? {}
+              : {
+                  permissionState: plan.pendingPermissions.find(
+                    (item) => item.assignmentId === assignment.id,
+                  )?.status,
+                  permissionReason: plan.pendingPermissions.find(
+                    (item) => item.assignmentId === assignment.id,
+                  )?.reason,
+                }),
+          })),
+          dispatched: [],
+          deferred: ready.map((assignment) => assignment.id),
+          failures: [],
+        };
+      }
+      yield* store
+        .ensureRun({
+          runId,
+          environmentId: scope.environmentId,
+          parentThreadId: threadScope.thread.threadId,
+          goal: input.goal,
+          ...(input.context === undefined ? {} : { context: input.context }),
+          ...(input.constraints === undefined ? {} : { constraints: input.constraints }),
+          workspace: {
+            metadata: {
+              ...(input.workspace?.issues === undefined || input.workspace.issues.length === 0
+                ? {}
+                : { issues: input.workspace.issues.join(",") }),
+              ...(input.workspace?.summary === undefined
+                ? {}
+                : { summary: input.workspace.summary }),
+              ...(input.workspace?.notes === undefined ? {} : { notes: input.workspace.notes }),
+              ...input.workspace?.custom,
+            },
+            archivePolicy:
+              input.workspace?.archiveOnFinish === false ? "retain" : "archive_on_completion",
+          },
+          now,
+        })
+        .pipe(Effect.mapError(storeFailure));
+      const storedBefore = yield* store.listAssignments(runId).pipe(Effect.mapError(storeFailure));
+      const feedback = mergeFeedback(
+        CommanderAssignmentStore.feedbackFromRecords(storedBefore),
+        filterStaleDispatchFeedback(storedBefore, input.feedback),
+      );
+      const planInput: OrchestratorMcpCommanderPlanInput = {
+        ...input,
+        runId,
+        feedback,
+        ...(input.agentPerformance === undefined
+          ? { agentPerformance: derivePerformance(storedBefore) }
+          : {}),
+      };
+      const plan = CommanderPlanner.planCommander({ planInput, capabilities });
+      yield* store
+        .upsertAssignments({ runId, assignments: plan.assignments, approval: plan.approval, now })
+        .pipe(Effect.mapError(storeFailure));
+      yield* store.recordFeedback({ runId, feedback, now }).pipe(Effect.mapError(storeFailure));
+      yield* store
+        .markStalled({ runId, stalled: plan.stalled, now })
+        .pipe(Effect.mapError(storeFailure));
+      yield* store
+        .recordFollowUps({ runId, followUps: plan.followUps, now })
+        .pipe(Effect.mapError(storeFailure));
+      yield* store
+        .recordPendingPermissions({ runId, pendingPermissions: plan.pendingPermissions, now })
+        .pipe(Effect.mapError(storeFailure));
+      yield* store
+        .upsertSchedules({ runId, schedules: plan.schedules, now })
+        .pipe(Effect.mapError(storeFailure));
+      yield* store
+        .upsertHeartbeats({ runId, heartbeats: plan.heartbeats, now })
+        .pipe(Effect.mapError(storeFailure));
+      for (const heartbeat of input.dispatchHeartbeats ?? []) {
+        yield* store
+          .recordHeartbeat({
+            runId,
+            assignmentId: heartbeat.assignmentId,
+            dispatchId: heartbeat.dispatchId,
+            heartbeatAt: heartbeat.heartbeatAt,
+            ...(heartbeat.summary === undefined ? {} : { summary: heartbeat.summary }),
+            now,
+          })
+          .pipe(Effect.mapError(storeFailure));
+      }
+      const afterHeartbeats = yield* store
+        .listAssignments(runId)
+        .pipe(Effect.mapError(storeFailure));
+      const nowMs = Date.parse(now);
+      const staleHeartbeats = afterHeartbeats.flatMap((record) => {
+        if (record.status !== "dispatched" || record.heartbeatAt === undefined) return [];
+        const heartbeatMs = Date.parse(record.heartbeatAt);
+        if (!Number.isFinite(nowMs) || !Number.isFinite(heartbeatMs)) return [];
+        return nowMs - heartbeatMs > 15 * 60_000
+          ? [
+              {
+                assignmentId: record.assignmentId,
+                reason: "Heartbeat is stale; worker may be stalled or disconnected.",
+                sameErrorCount: record.sameErrorCount,
+              },
+            ]
+          : [];
+      });
+      if (staleHeartbeats.length > 0) {
+        yield* store
+          .markStalled({ runId, stalled: staleHeartbeats, now })
+          .pipe(Effect.mapError(storeFailure));
+      }
+      const stored = yield* store.listAssignments(runId).pipe(Effect.mapError(storeFailure));
+      const storedById = new Map(stored.map((record) => [record.assignmentId, record]));
+      const completed = CommanderPlanner.acceptedAssignmentIds(plan, feedback);
+      const dispatchedBefore = stored.filter((record) => record.taskId !== undefined).length;
+      const remainingDispatches = Math.max(0, plan.budget.maxDispatches - dispatchedBefore);
+      const ready = CommanderPlanner.readyAssignments(plan, completed, input.maxParallel)
+        .filter((assignment) => storedById.get(assignment.id)?.status !== "stalled")
+        .filter((assignment) => storedById.get(assignment.id)?.permissionState === undefined)
+        .slice(0, remainingDispatches);
+      const dispatchedResults: Array<OrchestratorMcpCommanderDispatchResult["dispatched"][number]> =
+        [];
+      const failures: Array<{ readonly assignmentId: string; readonly message: string }> = [];
+      for (const assignment of ready) {
+        const idempotencyKey = commanderRequestId(runId, assignment.id, assignment.prompt);
+        const byKey = yield* store
+          .findByIdempotencyKey({ runId, idempotencyKey })
+          .pipe(Effect.mapError(storeFailure));
+        const existing = byKey ?? storedById.get(assignment.id);
+        if (existing?.taskId !== undefined && existing.status === "dispatched") {
+          dispatchedResults.push({
+            assignmentId: assignment.id,
+            dispatchId: assignment.dispatchId,
+            taskId: NodeId.make(existing.taskId),
+            childThreadId:
+              existing.childThreadId === undefined ? null : ThreadId.make(existing.childThreadId),
+            status:
+              existing.summary === "queued" ||
+              existing.summary === "starting" ||
+              existing.summary === "running" ||
+              existing.summary === "waiting" ||
+              existing.summary === "completed" ||
+              existing.summary === "failed" ||
+              existing.summary === "cancelled" ||
+              existing.summary === "interrupted"
+                ? existing.summary
+                : "queued",
+          });
+          continue;
+        }
+        const result = yield* service
+          .delegateTask(scope, {
+            task: assignment.prompt,
+            target: {
+              providerInstanceId: assignment.agent.providerInstanceId,
+              model: assignment.agent.model,
+              ...(assignment.agent.options === undefined
+                ? {}
+                : { options: [...assignment.agent.options] }),
+            },
+            title: assignment.title,
+            role: assignment.role,
+            isolation: assignment.isolation,
+            mode: "async",
+            runtimeMode: plan.approval.effectiveLevel,
+            clientRequestId: idempotencyKey,
+          })
+          .pipe(Effect.result);
+        if (Result.isSuccess(result)) {
+          dispatchedResults.push({
+            assignmentId: assignment.id,
+            dispatchId: assignment.dispatchId,
+            taskId: result.success.taskId,
+            childThreadId: result.success.childThreadId,
+            status: result.success.status,
+          });
+          yield* store
+            .recordDispatch({
+              runId,
+              assignmentId: assignment.id,
+              taskId: result.success.taskId,
+              childThreadId: result.success.childThreadId,
+              status: result.success.status,
+              idempotencyKey,
+              now,
+            })
+            .pipe(Effect.mapError(storeFailure));
+        } else {
+          failures.push({
+            assignmentId: assignment.id,
+            message: redactCommanderText(result.failure.message),
+          });
+          yield* store
+            .recordDispatchFailure({
+              runId,
+              assignmentId: assignment.id,
+              message: result.failure.message,
+              now,
+            })
+            .pipe(Effect.mapError(storeFailure));
+        }
+      }
+      const dispatchedIds = new Set(dispatchedResults.map((item) => item.assignmentId));
+      const assignments = yield* store.listAssignments(runId).pipe(Effect.mapError(storeFailure));
+      return {
+        runId,
+        dryRun: false,
+        plan,
+        assignments: assignments.map(toAssignmentState),
+        dispatched: dispatchedResults,
+        deferred: plan.assignments
+          .filter(
+            (assignment) => !completed.has(assignment.id) && !dispatchedIds.has(assignment.id),
+          )
+          .map((assignment) => assignment.id),
+        failures,
+      };
     }),
   ),
   task_status: McpToolAccess.actsAsCaller(({ taskId }) =>

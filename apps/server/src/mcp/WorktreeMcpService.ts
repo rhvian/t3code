@@ -20,6 +20,7 @@ import * as Option from "effect/Option";
 import type * as PlatformError from "effect/PlatformError";
 
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
+import { heldWorkDecision } from "../commander/CommanderKettu.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
@@ -360,29 +361,52 @@ const make = Effect.gen(function* () {
           });
 
         const createdTaskFolder = worktree.taskFolder;
-        const removeCreatedWorktree = Effect.suspend(
-          (): Effect.Effect<unknown, GitCommandError | TaskFolderError> =>
-            createdTaskFolder === null
-              ? gitWorkflow
-                  .removeWorktree({ cwd: projectCwd, path: worktreePath, force: true })
-                  .pipe(
-                    Effect.andThen(
-                      Effect.suspend(() =>
-                        gitWorkflow.deleteLocalBranch({
-                          cwd: projectCwd,
-                          refName: worktree.refName,
-                          force: true,
-                        }),
-                      ),
-                    ),
-                  )
-              : taskFolders.remove({
-                  root: createdTaskFolder,
-                  force: true,
-                  forget: true,
-                  projectCommands: projectCommandsNow,
-                  deleteBranch: worktree.refName,
-                }),
+        // Held-work three-check (Kettu): never force-remove a worktree that
+        // still holds uncommitted or unpushed/unmerged work, or whose state
+        // cannot be determined. Rollback keeps it instead of deleting.
+        const heldWork = Effect.gen(function* () {
+          const local = yield* gitWorkflow.localStatus({ cwd: worktreePath });
+          const divergence = yield* gitWorkflow.upstreamDivergence(worktreePath);
+          return heldWorkDecision({
+            dirty: local.hasWorkingTreeChanges,
+            unpushedOrUnmerged: (divergence?.aheadCount ?? 0) > 0,
+            unknown: !local.isRepo,
+          });
+        }).pipe(
+          Effect.orElseSucceed(() =>
+            heldWorkDecision({ dirty: false, unpushedOrUnmerged: false, unknown: true }),
+          ),
+        );
+        const removeCreatedWorktree = Effect.flatMap(heldWork, (decision) =>
+          decision.keep
+            ? Effect.logWarning("Keeping worktree with held work instead of rolling back", {
+                threadId: scope.thread.threadId,
+                worktreePath,
+                reasons: decision.reasons,
+              })
+            : Effect.suspend((): Effect.Effect<unknown, GitCommandError | TaskFolderError> =>
+                createdTaskFolder === null
+                  ? gitWorkflow
+                      .removeWorktree({ cwd: projectCwd, path: worktreePath, force: true })
+                      .pipe(
+                        Effect.andThen(
+                          Effect.suspend(() =>
+                            gitWorkflow.deleteLocalBranch({
+                              cwd: projectCwd,
+                              refName: worktree.refName,
+                              force: true,
+                            }),
+                          ),
+                        ),
+                      )
+                  : taskFolders.remove({
+                      root: createdTaskFolder,
+                      force: true,
+                      forget: true,
+                      projectCommands: projectCommandsNow,
+                      deleteBranch: worktree.refName,
+                    }),
+              ),
         ).pipe(withRepositoryHooksNow, Effect.ignoreCause({ log: true }));
 
         const recheckAndBind = Effect.gen(function* () {

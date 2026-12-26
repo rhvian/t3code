@@ -231,6 +231,17 @@ const T3_MCP_TOOL_DEFINITIONS = {
     "capabilities",
   ),
   delegate_task: tool(["Delegate", "Delegating", "Delegated", "a child task"], "delegate"),
+  // Self-use commander layer tools.
+  commander_plan: tool(["Plan", "Planning", "Planned", "commander assignments"], "delegate"),
+  commander_dispatch: tool(
+    ["Dispatch", "Dispatching", "Dispatched", "commander assignments"],
+    "delegate",
+  ),
+  commander_inbox: tool(["Check", "Checking", "Checked", "the agent inbox"], "delegate"),
+  commander_approval_preview: tool(
+    ["Preview", "Previewing", "Previewed", "approval files"],
+    "delegate",
+  ),
   task_status: tool(["Get", "Getting", "Got", "delegated task status"], "task-status"),
   task_cancel: tool(
     ["Cancel", "Canceling", "Requested cancellation of", "a delegated task"],

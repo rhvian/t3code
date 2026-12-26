@@ -11,6 +11,13 @@ import {
   OrchestratorMcpEnvironmentLinksResult,
   OrchestratorMcpEnvironmentUnlinkInput,
   OrchestratorMcpEnvironmentUnlinkResult,
+  OrchestratorMcpCommanderApprovalPreviewInput,
+  OrchestratorMcpCommanderApprovalPreviewResult,
+  OrchestratorMcpCommanderDispatchResult,
+  OrchestratorMcpCommanderInboxInput,
+  OrchestratorMcpCommanderInboxResult,
+  OrchestratorMcpCommanderPlanInput,
+  OrchestratorMcpCommanderPlanResult,
   OrchestratorMcpThreadHandoffInput,
   OrchestratorMcpThreadHandoffResult,
   OrchestratorMcpCreateThreadsInput,
@@ -61,6 +68,7 @@ import * as ThreadHandoff from "../../../peer/handoff/ThreadHandoff.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as ThreadMetadataMcpService from "../../ThreadMetadataMcpService.ts";
+import * as CommanderAssignmentStore from "../../../commander/CommanderAssignmentStore.ts";
 
 const dependencies = [
   McpInvocationContext.McpInvocationContext,
@@ -77,6 +85,10 @@ const linkingDependencies = [
 ];
 /** A send there may record a follow-up to a remote task. */
 const sendDependencies = [...dependencies, RemoteDelegation.RemoteDelegation];
+const commanderDispatchDependencies = [
+  ...dependencies,
+  CommanderAssignmentStore.CommanderAssignmentStore,
+];
 const threadMetadataDependencies = [
   McpInvocationContext.McpInvocationContext,
   ThreadManagementService.ThreadManagementService,
@@ -107,6 +119,35 @@ const DelegateTaskTool = Tool.make("delegate_task", {
   dependencies,
 })
   .annotate(Tool.Title, "Delegate a child task")
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+const CommanderPlanTool = Tool.make("commander_plan", {
+  description:
+    "Plan local coding work as a commander: task graph, agent match, assignment prompts, waves, and knowledge graph. Does not start agents, approve actions, delete data, or change credentials/settings. Pass feedback to replan.",
+  parameters: OrchestratorMcpCommanderPlanInput,
+  success: OrchestratorMcpCommanderPlanResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Plan commander assignments")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+const CommanderDispatchTool = Tool.make("commander_dispatch", {
+  description:
+    "Plan and dispatch the ready wave of local coding assignments through delegate_task. With dryRun:true, returns the would-dispatch wave without starting agents. Cannot approve actions, delete data, or change credentials/settings. Returns dispatched task ids, deferred assignments, and the knowledge graph. Collect results, then call again with feedback.",
+  parameters: OrchestratorMcpCommanderPlanInput,
+  success: OrchestratorMcpCommanderDispatchResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: commanderDispatchDependencies,
+})
+  .annotate(Tool.Title, "Dispatch commander assignments")
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
@@ -402,9 +443,40 @@ const EnvironmentUnlinkTool = Tool.make("t3_environment_unlink", {
   .annotate(Tool.Idempotent, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileLinksOff);
 
+const CommanderInboxTool = Tool.make("commander_inbox", {
+  description:
+    "Non-blocking agent inbox: post a report/question without interrupting the commander, list pending items, or mark one answered/archived. Repeats collapse.",
+  parameters: OrchestratorMcpCommanderInboxInput,
+  success: OrchestratorMcpCommanderInboxResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: commanderDispatchDependencies,
+})
+  .annotate(Tool.Title, "Commander agent inbox")
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+const CommanderApprovalPreviewTool = Tool.make("commander_approval_preview", {
+  description:
+    "List the files a tool call will read and write, for display on the approval card before answering.",
+  parameters: OrchestratorMcpCommanderApprovalPreviewInput,
+  success: OrchestratorMcpCommanderApprovalPreviewResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Preview approval file list")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
 export const OrchestratorToolkit = Toolkit.make(
   OrchestratorCapabilitiesTool,
   DelegateTaskTool,
+  CommanderPlanTool,
+  CommanderDispatchTool,
+  CommanderInboxTool,
+  CommanderApprovalPreviewTool,
   TaskStatusTool,
   TaskCancelTool,
   WorkflowStopTool,

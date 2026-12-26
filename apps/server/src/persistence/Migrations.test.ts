@@ -1,3 +1,4 @@
+import commanderInbox from "./Migrations/196_CommanderInbox.ts";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -39,6 +40,25 @@ const v2TableCount = Effect.gen(function* () {
 });
 
 describe("runMigrations", () => {
+  it.effect("upgrades a Commander 165–175 ledger without dropping inbox messages", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 164 });
+      yield* commanderInbox;
+      for (const [id, name] of migrationManifest.filter(([id]) => id >= 186 && id <= 196)) {
+        yield* sql`INSERT INTO effect_sql_migrations (migration_id,name) VALUES (${id - 21},${name})`;
+      }
+      yield* sql`INSERT INTO commander_inbox VALUES ('report','worker','report','done','pending',1,'a','a')`;
+      yield* runMigrations();
+      assert.deepStrictEqual(
+        (yield* history).slice(-32),
+        migrationManifest.filter(([id]) => id >= 165).map(([id, name]) => [id, name]),
+      );
+      assert.equal((yield* sql`SELECT text FROM commander_inbox`)[0]?.text, "done");
+      assert.deepStrictEqual(yield* runMigrations(), []);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("refuses to start when another migration took a V2 id", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;

@@ -69,7 +69,12 @@ function stripDeclarations(rule: CSSRule): boolean {
   if (!("style" in rule) || !(rule.style instanceof CSSStyleDeclaration)) return false;
   for (let item = rule.style.length - 1; item >= 0; item--) {
     const property = rule.style.item(item);
-    if (themeCssValueFetches(rule.style.getPropertyValue(property))) {
+    // Theme CSS must not forge trust UI: generated `content` text can paint a
+    // fake Allow over a real Deny on approval/login surfaces.
+    if (
+      property.toLowerCase() === "content" ||
+      themeCssValueFetches(rule.style.getPropertyValue(property))
+    ) {
       rule.style.removeProperty(property);
     }
   }
