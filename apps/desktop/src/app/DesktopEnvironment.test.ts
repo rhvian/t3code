@@ -47,6 +47,7 @@ describe("DesktopEnvironment", () => {
         resourcesPath: "/install/resources",
       });
 
+      assert.equal(environment.appUserModelId, "com.t3tools.t3code.commander");
       assert.equal(environment.appRoot, "/install/resources/app.asar");
       assert.equal(environment.serverRoot, "/install/resources/server.asar");
       assert.equal(
@@ -68,6 +69,7 @@ describe("DesktopEnvironment", () => {
       );
       const production = yield* makeEnvironment();
 
+      assert.equal(production.appUserModelId, "com.t3tools.t3code");
       assert.equal(development.stateDir, "/Users/alice/.t3/dev");
       assert.equal(production.stateDir, "/Users/alice/.t3/userdata");
     }),
