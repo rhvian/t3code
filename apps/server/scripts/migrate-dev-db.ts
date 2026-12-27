@@ -208,6 +208,7 @@ const RECOVERY_KIND_SET = {
   "queued-runs": true,
   runtime: true,
   "restart-continuations": true,
+  "subagent-orphans": true,
   "subagent-results": true,
   "delegated-completions": true,
   "unread-steers": true,
