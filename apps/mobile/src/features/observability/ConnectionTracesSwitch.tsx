@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 
@@ -41,8 +41,8 @@ export function ConnectionTracesSwitch() {
   const gt = useGT();
   const ready = AsyncResult.isSuccess(preferences) && !preferences.waiting;
   const enabled = AsyncResult.isSuccess(preferences)
-    ? preferences.value.connectionTracesEnabled !== false
-    : true;
+    ? preferences.value.connectionTracesEnabled === true
+    : false;
 
   const change = (value: boolean) => {
     setSaving(true);
@@ -54,7 +54,7 @@ export function ConnectionTracesSwitch() {
   return (
     <SettingsSwitchRow
       icon="point.3.connected.trianglepath.dotted"
-      label={gt("Send connection traces")}
+      label={gt`Send connection traces`}
       disabled={!ready || saving}
       value={enabled}
       onValueChange={change}

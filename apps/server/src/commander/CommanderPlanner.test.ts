@@ -1,8 +1,5 @@
-import {
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type OrchestratorMcpCapabilitiesResult,
-} from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { type OrchestratorMcpCapabilitiesResult } from "@t3tools/contracts/orchestratorMcp";
 import { assert, it } from "@effect/vitest";
 
 import * as CommanderPlanner from "./CommanderPlanner.ts";

@@ -36,8 +36,8 @@ export interface QuotaPauseDecision {
   readonly resumeAt: string | null;
 }
 
-export const QUOTA_PAUSE_THRESHOLD_PERCENT = 90;
-export const QUOTA_READING_MAX_AGE_MS = 10 * 60 * 1000;
+const QUOTA_PAUSE_THRESHOLD_PERCENT = 90;
+const QUOTA_READING_MAX_AGE_MS = 10 * 60 * 1000;
 
 /**
  * Pause scheduled work for a model whose plan window is nearly exhausted;
@@ -81,7 +81,7 @@ export interface InboxMessage {
   readonly updatedAt: string;
 }
 
-export const INBOX_MAX_MESSAGES = 200;
+const INBOX_MAX_MESSAGES = 200;
 
 /**
  * Post to the inbox without interrupting anyone. An identical pending

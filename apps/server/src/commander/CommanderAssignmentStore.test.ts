@@ -1,9 +1,10 @@
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 
-import Migration0165 from "../persistence/Migrations/165_CommanderAssignments.ts";
+import Migration0186 from "../persistence/Migrations/186_CommanderAssignments.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as CommanderAssignmentStore from "./CommanderAssignmentStore.ts";
 
@@ -61,9 +62,32 @@ const assignment = {
 };
 
 layer("CommanderAssignmentStore", (it) => {
+  it.effect("redacts senders and bodies before storing and collapsing inbox reports", () =>
+    Effect.gen(function* () {
+      const store = yield* CommanderAssignmentStore.CommanderAssignmentStore;
+      const sql = yield* SqlClient.SqlClient;
+      const post = {
+        id: "report",
+        from: "token=fakeSender",
+        text: "password=fakeBody",
+        kind: "report" as const,
+        now: "2026-12-03T00:00:00.000Z",
+      };
+      yield* store.inboxPost(post);
+      const reports = yield* store.inboxPost({ ...post, id: "repeat" });
+      assert.equal(reports.length, 1);
+      assert.equal(reports[0]?.repeats, 2);
+      const [row] = yield* sql`SELECT sender, text FROM commander_inbox WHERE message_id='report'`;
+      assert.equal(row?.sender, "token=[redacted]");
+      assert.equal(row?.text, "password=[redacted]");
+      yield* store.inboxTransition({ id: "report", status: "answered", now: post.now });
+      assert.equal((yield* store.inboxList())[0]?.status, "answered");
+    }),
+  );
+
   it.effect("persists assignments, dispatch receipts, and feedback", () =>
     Effect.gen(function* () {
-      yield* Migration0165;
+      yield* Migration0186;
       const store = yield* CommanderAssignmentStore.CommanderAssignmentStore;
       const now = "2026-12-03T00:00:00.000Z";
 

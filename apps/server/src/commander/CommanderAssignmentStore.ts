@@ -11,8 +11,8 @@ import type {
   OrchestratorMcpCommanderTaskKind,
   OrchestratorMcpCommanderToolCatalogPolicy,
   OrchestratorMcpTaskRole,
-} from "@t3tools/contracts";
-import { OrchestratorMcpCommanderToolCatalogPolicy as ToolCatalogPolicySchema } from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestratorMcp";
+import { OrchestratorMcpCommanderToolCatalogPolicy as ToolCatalogPolicySchema } from "@t3tools/contracts/orchestratorMcp";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -417,12 +417,19 @@ const make = Effect.gen(function* () {
     new CommanderAssignmentStoreError({ operation, cause });
 
   const loadInbox = () =>
-    sql`
+    sql<InboxMessage>`
       SELECT message_id AS "id", sender AS "from", kind, text, status, repeats,
         created_at AS "createdAt", updated_at AS "updatedAt"
       FROM commander_inbox ORDER BY created_at, message_id
     `.pipe(
-      Effect.map((rows) => rows as unknown as ReadonlyArray<InboxMessage>),
+      // Older builds stored the sender verbatim.
+      Effect.map((rows) =>
+        rows.map((row) => ({
+          ...row,
+          from: redactCommanderText(row.from),
+          text: redactCommanderText(row.text),
+        })),
+      ),
       Effect.mapError(mapError("inboxList")),
     );
 
@@ -1134,7 +1141,7 @@ const make = Effect.gen(function* () {
         const current = yield* loadInbox();
         const next = inboxPost(current, {
           id: input.id,
-          from: input.from,
+          from: redactCommanderText(input.from),
           kind: input.kind,
           text: redactCommanderText(input.text),
           createdAt: input.now,
@@ -1147,7 +1154,7 @@ const make = Effect.gen(function* () {
           `.pipe(Effect.mapError(mapError("inboxPost")));
         }
         return next;
-      });
+      }).pipe(sql.withTransaction, Effect.mapError(mapError("inboxPost")));
     }),
 
     inboxTransition: Effect.fn("CommanderAssignmentStore.inboxTransition")(function (input) {

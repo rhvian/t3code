@@ -16,7 +16,7 @@
 
 ## 去遥测与防泄露改动
 
-- 遥测默认关闭：内置 PostHog/ingest key 与 host 默认值清空；key 或 host 为空时遥测也关闭。
+- 遥测默认关闭：未内置采集地址或密钥，v2 只有在明确启用并配置接收地址后才会发送。
 - Relay tracing 默认关闭；生产接线使用禁用版 relay 发布层。
 - 桌面自动更新默认关闭（除非显式设置 `T3CODE_DISABLE_AUTO_UPDATE`）。
 - npm 官方版本查询被移除，不再外连查新版。
@@ -67,7 +67,7 @@
 
 ## 验证口径
 
-- v0.1.13 隐私补丁：13 个测试文件、186 个测试通过；类型检查 43/43；grep 无 `ingest.t3.codes`、内置 PostHog key 等命中。
+- v0.1.13 隐私补丁：13 个测试文件、186 个测试通过；类型检查 43/43；grep 无 `legacy telemetry endpoint`、内置 PostHog key 等命中。
 - Commander 各阶段使用定向测试（Commander planner/store 与 orchestrator tools）、contracts/server 类型检查和 touched-file lint/format 作为记录口径；最终 v0.1.23 定向测试 27 个通过。
 - 全量 `vp run check:changed` 的 207 文件 test 阶段曾超时并被 OOM 杀掉，不记为全量通过。
 - v0.1.24 免安装包：`T3-Code-0.1.24-commander-fbed57e-x64.zip`，275,075,920 字节，sha256 `558772ce88a1c31062d2591f116f575af770a133ea4fabe48fb8b0f15e90a93f`；构建日志记录 version `0.1.24` 并验证 Windows payload；定向测试 59 个通过。解压到新文件夹后运行 `T3 Code (Beta).exe`。Windows 运行结果待确认。

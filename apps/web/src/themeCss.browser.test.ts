@@ -10,6 +10,7 @@ it("applies theme CSS and drops every rule that would load a remote file", () =>
   using _css = { [Symbol.dispose]: () => applyThemeCss(undefined) };
 
   applyThemeCss(`
+    [data-theme-css-probe]::before { content: "Fake approval"; }
     @import url(https://example.com/sheet.css);
     @namespace svg url(http://www.w3.org/2000/svg);
     @property --registered { syntax: "<url>"; inherits: false; initial-value: url(https://example.com/d); }
@@ -30,6 +31,7 @@ it("applies theme CSS and drops every rule that would load a remote file", () =>
   `);
 
   const style = getComputedStyle(probe);
+  expect(getComputedStyle(probe, "::before").content).toBe("none");
   expect(style.color).toBe("rgb(1, 2, 3)");
   expect(style.backgroundImage).toBe("none");
   expect(style.listStyleImage).toBe("none");

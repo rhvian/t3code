@@ -7,7 +7,7 @@ import type {
   OrchestratorMcpCommanderTaskKind,
   OrchestratorMcpProviderCapability,
   OrchestratorMcpTaskRole,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestratorMcp";
 
 import { hasSecretShape, redactCommanderStrings, redactCommanderText } from "./CommanderSecrets.ts";
 import { quotaPauseDecision } from "./CommanderKettu.ts";
