@@ -1,3 +1,6 @@
+let maskedWordsSetting: string | undefined;
+let maskedWordsPattern: RegExp | undefined;
+
 const secretPatterns: ReadonlyArray<RegExp> = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
   /\b(?:sk|rk|pk)-[A-Za-z0-9_-]{16,}\b/g,
@@ -24,7 +27,27 @@ export function redactCommanderText(text: string): string {
       label === undefined ? "[redacted]" : `${label}=[redacted]`,
     );
   }
-  return redacted;
+  const setting = process.env.T3CODE_COMMANDER_MASKED_WORDS;
+  if (setting !== maskedWordsSetting) {
+    maskedWordsSetting = setting;
+    const words = (setting ?? "")
+      .split(",")
+      .map((word) => word.trim())
+      .filter(Boolean)
+      .sort((left, right) => right.length - left.length)
+      .map((word) => RegExp.escape(word));
+    const wordCharacter = "[\\p{L}\\p{N}\\p{M}_]";
+    maskedWordsPattern =
+      words.length === 0
+        ? undefined
+        : new RegExp(
+            `\\[redacted\\]|(?<!${wordCharacter})(?:${words.join("|")})(?!${wordCharacter})`,
+            "giu",
+          );
+  }
+  return maskedWordsPattern === undefined
+    ? redacted
+    : redacted.replace(maskedWordsPattern, "[redacted]");
 }
 
 export function redactCommanderStrings(

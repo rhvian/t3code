@@ -1,3 +1,4 @@
+
 .env.example
 README.md
 README.zh-CN.md
@@ -15,6 +16,7 @@ apps/mobile/src/features/observability/diagnosticsSetting.ts
 apps/mobile/src/features/observability/observe.ts
 apps/mobile/src/persistence/mobile-preferences.ts
 apps/server/package.json
+apps/server/scripts/migrate-dev-db.ts
 apps/server/src/cloud/npmRelease.test.ts
 apps/server/src/cloud/npmRelease.ts
 apps/server/src/cloud/relayTracing.test.ts
@@ -27,10 +29,20 @@ apps/server/src/commander/CommanderPlanner.ts
 apps/server/src/commander/CommanderSecrets.ts
 apps/server/src/mcp/McpHttpServer.ts
 apps/server/src/mcp/McpToolExposure.ts
+apps/server/src/mcp/OrchestratorMcpService.test.ts
+apps/server/src/mcp/OrchestratorMcpService.ts
+apps/server/src/mcp/OrchestratorMcpToolkit.integration.test.ts
 apps/server/src/mcp/WorktreeMcpService.test.ts
 apps/server/src/mcp/WorktreeMcpService.ts
 apps/server/src/mcp/toolkits/orchestrator/handlers.ts
 apps/server/src/mcp/toolkits/orchestrator/tools.ts
+apps/server/src/orchestration-v2/Orchestrator.ts
+apps/server/src/orchestration-v2/ProjectionRecovery.test.ts
+apps/server/src/orchestration-v2/ProjectionStore.ts
+apps/server/src/orchestration-v2/ProviderEventIngestor.test.ts
+apps/server/src/orchestration-v2/ProviderEventIngestor.ts
+apps/server/src/orchestration-v2/runtimeLayer.test.ts
+apps/server/src/peer/RemoteDelegation.ts
 apps/server/src/persistence/Migrations.test.ts
 apps/server/src/persistence/Migrations.ts
 apps/server/src/persistence/Migrations/186_CommanderAssignments.ts
