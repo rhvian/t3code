@@ -1746,6 +1746,42 @@ it.effect("a delegated result found during startup recovery leaves the parent a 
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.effect("settles a delegated worker with no surviving run and reports it once", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const parentId = ThreadId.make("orphan-parent");
+      yield* startThread(parentId);
+      const childId = yield* delegate(parentId);
+      yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE thread_id = ${childId}`;
+
+      yield* orchestrator.recoverDelegatedTasks;
+      const parent = yield* orchestrator.getThreadProjection(parentId);
+      const task = parent.subagents[0]!;
+      assert.equal(task.status, "interrupted");
+      assert.include(task.result, "could not find the delegated worker's run");
+      assert.equal(parent.nodes.find((node) => node.id === task.id)?.status, "interrupted");
+      assert.equal(parent.turnItems.find((item) => item.nodeId === task.id)?.status, "interrupted");
+      const delivery = parent.runs[0]?.delegatedCompletion?.delivery;
+      assert.deepEqual(delivery?.taskIds, [task.id]);
+
+      yield* orchestrator.recoverDelegatedTasks;
+      const recovered = yield* orchestrator.getThreadProjection(parentId);
+      assert.deepEqual(recovered.subagents, parent.subagents);
+      assert.deepEqual(recovered.runs[0]?.delegatedCompletion?.delivery, delivery);
+    }).pipe(
+      Effect.provide(
+        ProviderReplayHarness.layerWithRegistry(
+          { name: "orphan-worker" },
+          ProviderAdapterRegistry.layerFromAdapters([adapter]),
+          { runEffectWorker: false, databaseLayer: Layer.succeed(SqlClient.SqlClient, sql) },
+        ),
+      ),
+    );
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.effect("a parent resumes its cut turn before it gets a delegated result after a restart", () => {
   const activated = Deferred.makeUnsafe<void>();
   return Effect.gen(function* () {

@@ -5,6 +5,8 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   CommandId,
   EnvironmentId,
+  EventId,
+  RuntimeRequestId,
   MessageId,
   ProjectId,
   ThreadId,
@@ -26,6 +28,7 @@ import {
   materializeReplayTranscriptWorkspace,
 } from "@t3tools/provider-testing/replayTranscript";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -44,6 +47,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { CodexOrchestratorReplayHarness } from "../orchestration-v2/Adapters/CodexAdapter.testkit.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -309,6 +313,81 @@ describe("orchestrator MCP toolkit", () => {
               Effect.provideService(McpSchema.McpServerClient, client),
             );
 
+        const liveParent = yield* orchestrator.getThreadProjection(parentThreadId);
+        const liveRun = liveParent.runs.find((run) => run.status === "running")!;
+        const liveTurn = liveParent.providerTurns.find(
+          (turn) => turn.runAttemptId === liveRun.activeAttemptId,
+        )!;
+        const liveSession = liveParent.providerThreads.find(
+          (thread) => thread.id === liveRun.providerThreadId,
+        )!;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const now = yield* DateTime.now;
+        const requestId = RuntimeRequestId.make("integration-unanswered-question");
+        const question = {
+          id: EventId.make("integration-unanswered-question-open"),
+          type: "runtime-request.updated",
+          threadId: parentThreadId,
+          runId: liveRun.id,
+          occurredAt: now,
+          payload: {
+            id: requestId,
+            nodeId: liveRun.rootNodeId!,
+            providerTurnId: liveTurn.id,
+            nativeRequestRef: null,
+            kind: "user_input",
+            status: "pending",
+            responseCapability: { type: "live", providerSessionId: liveSession.providerSessionId! },
+            createdAt: now,
+            resolvedAt: null,
+          },
+        } as const;
+        yield* eventSink.write({ events: [question] });
+        for (const [index, answer] of ["", " \t "].entries()) {
+          const blank = yield* orchestrator
+            .dispatch({
+              type: "runtime-request.respond",
+              commandId: CommandId.make(`integration-blank-answer:${index}`),
+              threadId: parentThreadId,
+              requestId,
+              answers: { choice: answer },
+            })
+            .pipe(Effect.result);
+          expect(blank).toMatchObject({
+            _tag: "Failure",
+            failure: { cause: "Enter an answer before sending." },
+          });
+        }
+        const blockedSteer = yield* orchestrator
+          .dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("integration-blocked-steer"),
+            threadId: parentThreadId,
+            messageId: MessageId.make("integration-blocked-steer"),
+            text: "Keep going.",
+            attachments: [],
+            dispatchMode: { type: "steer_active", targetRunId: liveRun.id },
+            createdBy: "user",
+            creationSource: "web",
+          })
+          .pipe(Effect.result);
+        expect(blockedSteer).toMatchObject({
+          _tag: "Failure",
+          failure: { _tag: "OrchestratorSteerBlockedByQuestionError", requestIds: [requestId] },
+        });
+        expect(
+          (yield* orchestrator.getThreadProjection(parentThreadId)).runtimeRequests,
+        ).toContainEqual(question.payload);
+        yield* eventSink.write({
+          events: [
+            {
+              ...question,
+              id: EventId.make("integration-unanswered-question-close"),
+              payload: { ...question.payload, status: "resolved", resolvedAt: now },
+            },
+          ],
+        });
+
         const delegationStartSequence = yield* orchestrator.getThreadEventSequence(parentThreadId);
         const delegatedCall = yield* invoke("delegate_task", {
           task: delegatedPrompt,
@@ -361,6 +440,16 @@ describe("orchestrator MCP toolkit", () => {
           latestTerminalResultContextTransferId: null,
         });
         expect(delegated.resultContextTransferId).not.toBeNull();
+
+        const replayedCall = yield* invoke("delegate_task", {
+          task: delegatedPrompt,
+          clientRequestId: "delegate-codex-replay-1",
+        });
+        const replayed = yield* decodeDelegateTaskResult(replayedCall.structuredContent).pipe(
+          Effect.orDie,
+        );
+        expect(replayed).toEqual(delegated);
+        expect((yield* orchestrator.getThreadProjection(parentThreadId)).subagents).toHaveLength(1);
 
         const delegatedChild = yield* orchestrator.getThreadProjection(
           localChild(delegated.childThreadId),

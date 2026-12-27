@@ -358,29 +358,47 @@ export const layer: Layer.Layer<
         return event;
       });
 
-    const dismissNativeRequests = Effect.fn("ProviderEventIngestor.dismissNativeRequests")(
-      function* (
-        input: ProviderEventIngestInput,
-        providerTurnId: ProviderTurnId,
-        threadId = input.threadId,
-        retained: ReadonlyArray<RuntimeRequestId> = [],
-      ) {
-        const pending = yield* projections.getPendingNativeRequests(
+    const settleNativeRequests = Effect.fn("ProviderEventIngestor.settleNativeRequests")(function* (
+      input: ProviderEventIngestInput,
+      providerTurnId: ProviderTurnId,
+      threadId = input.threadId,
+      retained: ReadonlyArray<RuntimeRequestId> = [],
+      completed = false,
+    ) {
+      const pending = yield* projections.getPendingNativeRequests(
+        threadId,
+        providerTurnId,
+        retained,
+      );
+      if (pending.runtimeRequests.length === 0) return [];
+      const continuingNodes = new Set(
+        completed &&
+          pending.runtimeRequests.some(
+            (request) =>
+              request.kind === "user_input" && request.responseCapability.type === "live",
+          ) &&
+          (yield* projections.getThreadShell(threadId))?.lineage.relationshipToParent === "subagent"
+          ? pending.runtimeRequests.flatMap((request) =>
+              request.kind === "user_input" && request.responseCapability.type === "live"
+                ? [request.nodeId]
+                : [],
+            )
+          : [],
+      );
+      const now = yield* DateTime.now;
+      const requests = yield* Effect.forEach(pending.runtimeRequests, (request) =>
+        makeDomainEvent(input, {
+          type: "runtime-request.updated",
           threadId,
-          providerTurnId,
-          retained,
-        );
-        if (pending.runtimeRequests.length === 0) return [];
-        const now = yield* DateTime.now;
-        const requests = yield* Effect.forEach(pending.runtimeRequests, (request) =>
-          makeDomainEvent(input, {
-            type: "runtime-request.updated",
-            threadId,
-            nodeId: request.nodeId,
-            payload: { ...request, status: "cancelled", resolvedAt: now },
-          }),
-        );
-        const nodes = yield* Effect.forEach(pending.nodes, (node) =>
+          nodeId: request.nodeId,
+          payload: continuingNodes.has(request.nodeId)
+            ? { ...request, responseCapability: { type: "message" } }
+            : { ...request, status: "cancelled", resolvedAt: now },
+        }),
+      );
+      const nodes = yield* Effect.forEach(
+        pending.nodes.filter((node) => !continuingNodes.has(node.id)),
+        (node) =>
           makeDomainEvent(input, {
             type: "node.updated",
             threadId,
@@ -388,8 +406,12 @@ export const layer: Layer.Layer<
             runId: node.runId,
             payload: { ...node, status: "cancelled", completedAt: now },
           }),
-        );
-        const items = yield* Effect.forEach(pending.turnItems, (item) =>
+      );
+      const items = yield* Effect.forEach(
+        pending.turnItems.filter(
+          (item) => item.nodeId === null || !continuingNodes.has(item.nodeId),
+        ),
+        (item) =>
           makeDomainEvent(input, {
             type: "turn-item.updated",
             threadId,
@@ -397,10 +419,9 @@ export const layer: Layer.Layer<
             runId: item.runId,
             payload: { ...item, status: "cancelled", completedAt: now, updatedAt: now },
           }),
-        );
-        return [...requests, ...nodes, ...items];
-      },
-    );
+      );
+      return [...requests, ...nodes, ...items];
+    });
 
     const storedProviderTurn = (threadId: ThreadId, providerTurnId: ProviderTurnId) =>
       projections
@@ -770,11 +791,12 @@ export const layer: Layer.Layer<
               if (yield* repeatsEndedRootTurn(input, input.event)) return [];
               return [
                 ...(isEndedProviderTurn(input.event.providerTurn.status)
-                  ? yield* dismissNativeRequests(
+                  ? yield* settleNativeRequests(
                       input,
                       input.event.providerTurn.id,
                       input.event.threadId,
                       input.event.retainedRuntimeRequestIds,
+                      input.event.providerTurn.status === "completed",
                     )
                   : []),
                 yield* makeDomainEvent(input, {
@@ -944,11 +966,12 @@ export const layer: Layer.Layer<
               return [];
             case "turn.terminal":
               const ended = [
-                ...(yield* dismissNativeRequests(
+                ...(yield* settleNativeRequests(
                   input,
                   input.event.providerTurnId,
                   undefined,
                   input.event.retainedRuntimeRequestIds,
+                  input.event.status === "completed",
                 )),
                 ...(yield* endRootProviderTurn(input, input.event)),
               ];

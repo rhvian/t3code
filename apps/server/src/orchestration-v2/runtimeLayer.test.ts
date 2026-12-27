@@ -2363,6 +2363,100 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
     return { requestId, nodeId, itemId };
   });
 
+  it.effect("resumes a completed delegated worker on a late answer only once", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const parentThreadId = ThreadId.make("late-answer-parent");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("late-answer-parent-create"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId: parentThreadId,
+        projectId: ProjectId.make("late-answer-project"),
+        title: "Parent",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("late-answer-parent-start"),
+        createdBy: "user",
+        creationSource: "web",
+        threadId: parentThreadId,
+        messageId: MessageId.make("late-answer-parent-message"),
+        text: "Delegate the research.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
+      yield* orchestrator.dispatch({
+        type: "delegated_task.request",
+        commandId: CommandId.make("late-answer-delegate"),
+        parentThreadId,
+        parentRunId: parentRun.id,
+        parentNodeId: parentRun.rootNodeId!,
+        task: "Research the source.",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        completionWake: "settled_only",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      const threadId = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!
+        .childThreadId!;
+      const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      const { requestId } = yield* seedPendingQuestion(threadId, run.id, {
+        type: "live",
+        providerSessionId: ProviderSessionId.make("late-answer-ended-session"),
+      });
+      const now = yield* DateTime.now;
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          {
+            id: EventId.make("late-answer-child-finished"),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+      yield* orchestrator.recoverDelegatedTasks;
+      const command = {
+        type: "runtime-request.respond" as const,
+        commandId: CommandId.make("late-answer-respond"),
+        threadId,
+        requestId,
+        answers: { color: "Blue", sizes: ["Small"] },
+      };
+      yield* orchestrator.dispatch(command);
+      yield* orchestrator.dispatch(command);
+      const duplicate = yield* orchestrator
+        .dispatch({
+          ...command,
+          commandId: CommandId.make("late-answer-respond-again"),
+        })
+        .pipe(Effect.result);
+      assert.equal(duplicate._tag, "Failure");
+      const resumed = yield* orchestrator.getThreadProjection(threadId);
+      assert.lengthOf(resumed.runs, 2);
+      assert.equal(resumed.runtimeRequests[0]?.status, "resolved");
+      assert.lengthOf(
+        resumed.messages.filter((message) => message.text.includes("Blue")),
+        1,
+      );
+      const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+      assert.lengthOf(parent.subagents, 2);
+      assert.equal(resumed.runs.at(-1)?.delegatedTaskId, parent.subagents.at(-1)?.id);
+    }),
+  );
+
   it.effect("answers an async question after its provider exits and commits the answer once", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

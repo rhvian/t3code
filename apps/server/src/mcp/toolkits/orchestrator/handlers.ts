@@ -458,12 +458,19 @@ const handlers = {
           })
           .pipe(Effect.result);
         if (Result.isSuccess(result)) {
+          const status = result.success.status;
+          if (status === "outcome_unknown") {
+            return yield* new OrchestratorMcpFailure({
+              code: "orchestration_error",
+              message: "An asynchronous delegation unexpectedly returned a wait timeout.",
+            });
+          }
           dispatchedResults.push({
             assignmentId: assignment.id,
             dispatchId: assignment.dispatchId,
             taskId: result.success.taskId,
             childThreadId: result.success.childThreadId,
-            status: result.success.status,
+            status,
           });
           yield* store
             .recordDispatch({
@@ -471,7 +478,7 @@ const handlers = {
               assignmentId: assignment.id,
               taskId: result.success.taskId,
               childThreadId: result.success.childThreadId,
-              status: result.success.status,
+              status,
               idempotencyKey,
               now,
             })

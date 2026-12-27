@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
+
+import { redactCommanderText } from "./CommanderSecrets.ts";
 
 import {
   approvalFileList,
@@ -101,4 +103,17 @@ describe("theme trust boundary", () => {
     expect(isTrustForgingThemeProperty("content")).toBe(true);
     expect(isTrustForgingThemeProperty("color")).toBe(false);
   });
+});
+
+it("masks configured words at Unicode word boundaries and treats punctuation literally", () => {
+  vi.stubEnv("T3CODE_COMMANDER_MASKED_WORDS", " cat, a.b, 密钥, ");
+  try {
+    expect(
+      redactCommanderText("CAT, cat! cats bobcat _cat cat2 caféCat 猫密钥 密钥。 (a.b) axb"),
+    ).toBe(
+      "[redacted], [redacted]! cats bobcat _cat cat2 caféCat 猫密钥 [redacted]。 ([redacted]) axb",
+    );
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

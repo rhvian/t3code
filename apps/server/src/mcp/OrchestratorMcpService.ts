@@ -1,3 +1,4 @@
+import { derive } from "@t3tools/provider-core/server/IdAllocator";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 
 import {
@@ -37,6 +38,7 @@ import {
   type OrchestratorMcpCreateThreadsResult,
   type OrchestratorMcpCreatedThread,
   type OrchestratorMcpDelegateTaskInput,
+  type OrchestratorMcpDelegatedTaskStatus,
   type OrchestratorMcpDelegateTaskResult,
   type OrchestratorMcpDeleteScheduledTaskInput,
   type OrchestratorMcpRequestSecretInput,
@@ -139,9 +141,10 @@ import {
   DispatchModeLimit,
   type DispatchModeRefusal,
 } from "../orchestration-v2/DispatchModeLimit.ts";
-import type {
-  ProjectionRecordField,
-  ProjectionRecordFilter,
+import {
+  ProjectionStoreThreadNotFoundError,
+  type ProjectionRecordField,
+  type ProjectionRecordFilter,
 } from "../orchestration-v2/ProjectionStore.ts";
 import {
   delegatedTaskAwaitsWork,
@@ -309,6 +312,7 @@ export class OrchestratorMcpService extends Context.Service<
 >()("t3/mcp/OrchestratorMcpService") {}
 
 export const isThreadManagementError = Schema.is(ThreadManagementService.ThreadManagementError);
+const isProjectionThreadNotFound = Schema.is(ProjectionStoreThreadNotFoundError);
 
 function failure(code: OrchestratorMcpFailure["code"], message: string): OrchestratorMcpFailure {
   return new OrchestratorMcpFailure({ code, message });
@@ -691,7 +695,7 @@ export const validateModelOptions = (
 
 function taskStatusForRun(
   run: Pick<OrchestrationV2Run, "status" | "restartCancelledBackgroundWork"> | undefined,
-): OrchestratorMcpDelegateTaskResult["status"] {
+): OrchestratorMcpDelegatedTaskStatus {
   switch (run === undefined ? undefined : runOutcome(run)) {
     case "queued":
       return "queued";
@@ -2406,7 +2410,7 @@ const make = Effect.gen(function* () {
       return yield* taskNotFound(scope, taskId);
     }
     if (task.childThreadId === null) {
-      return yield* readRemoteTask(scope, task, waitTimedOut, acknowledgeTerminal);
+      return yield* readTaskWithoutChildProjection(scope, task, waitTimedOut, acknowledgeTerminal);
     }
     const childControls = yield* threadManagement
       .getThreadRecords(
@@ -2424,7 +2428,20 @@ const make = Effect.gen(function* () {
         // Progress reads only active or undelivered tasks under the child.
         { messageRoles: ["user"], omitSettledLeafNodes: true, omitSettledSubagents: true },
       )
-      .pipe(Effect.mapError(threadManagementFailure));
+      .pipe(
+        Effect.catchIf(
+          (error) =>
+            task.result !== null &&
+            error._tag === "OrchestratorProjectionError" &&
+            isProjectionThreadNotFound(error.cause),
+          () => Effect.succeed(null),
+        ),
+        Effect.mapError(threadManagementFailure),
+      );
+    if (childControls === null) {
+      return yield* readTaskWithoutChildProjection(scope, task, waitTimedOut, acknowledgeTerminal);
+    }
+
     const { childRun, progress, followupRuns, taskResultRun } = delegatedTaskWork(
       childControls,
       task,
@@ -2685,14 +2702,19 @@ const make = Effect.gen(function* () {
       ),
     );
     if (Option.isSome(waited) && delivered(waited)) return waited.value;
-    return yield* restore(readTask(scope, taskId, Option.isNone(waited), true));
+    const timedOut = Option.isNone(waited);
+    const result = yield* restore(readTask(scope, taskId, timedOut, true));
+    return timedOut && !isTerminalTaskStatus(result.status)
+      ? { ...result, status: "outcome_unknown" as const }
+      : result;
   });
 
   /**
-   * A task that runs in a linked environment, answered from its row here:
-   * the follower records its result once its thread there ends.
+   * A remote task or a recovered orphan whose child projection cannot be read here.
    */
-  const readRemoteTask = Effect.fn("OrchestratorMcpService.readRemoteTask")(function* (
+  const readTaskWithoutChildProjection = Effect.fn(
+    "OrchestratorMcpService.readTaskWithoutChildProjection",
+  )(function* (
     scope: McpThreadInvocationScope,
     task: OrchestrationV2Subagent,
     waitTimedOut: boolean,
@@ -2746,7 +2768,7 @@ const make = Effect.gen(function* () {
     }
     return {
       taskId: task.id,
-      childThreadId: null,
+      childThreadId: task.childThreadId,
       ...(task.remoteChild === undefined
         ? {}
         : {
@@ -3565,6 +3587,23 @@ const make = Effect.gen(function* () {
           "A local task runs in this thread's project. Omit target.projectId, or pass target.environmentId to run it in that environment's project.",
         );
       }
+      const key = yield* requestKey(input.clientRequestId);
+      const commandId = stableCommandId({
+        scope,
+        requestKey: key,
+        operation: "delegate-task",
+      });
+      if (input.clientRequestId !== undefined) {
+        const taskId = derive.delegatedTaskNode({ commandId });
+        const existing = (yield* loadTasks(scope.thread.threadId, [taskId])).find(
+          (task) => task.id === taskId && task.origin === "app_owned",
+        );
+        if (existing !== undefined) {
+          return yield* input.mode === "wait"
+            ? awaitTask(scope, taskId, key, input.timeoutMs)
+            : readTask(scope, taskId, false, true);
+        }
+      }
       const parentRun =
         ThreadManagementService.latestActiveRun(parent) ??
         (yield* backgroundSubagentRun(scope, parent.thread.id));
@@ -3579,12 +3618,6 @@ const make = Effect.gen(function* () {
         );
       }
       const providers = yield* loadProviders;
-      const key = yield* requestKey(input.clientRequestId);
-      const commandId = stableCommandId({
-        scope,
-        requestKey: key,
-        operation: "delegate-task",
-      });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
       const target = yield* resolveTargetRechecking({
         parent,

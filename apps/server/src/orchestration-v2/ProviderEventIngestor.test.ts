@@ -7,6 +7,9 @@ import {
   PlanId,
   ProjectId,
   ProviderSessionId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RuntimeRequestId,
   RunId,
   ThreadId,
   TurnItemId,
@@ -91,7 +94,7 @@ const reportedBy = (runId: RunId) =>
     return event.payload.reportedByRunId;
   });
 
-const createThread = Effect.gen(function* () {
+const createThread = Effect.fnUntraced(function* (parentThreadId: ThreadId | null = null) {
   const now = yield* DateTime.now;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const eventSink = yield* EventSink.EventSinkV2;
@@ -117,7 +120,11 @@ const createThread = Effect.gen(function* () {
           branchPullRequest: null,
           activeOrderKey: null,
           activeProviderThreadId: null,
-          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+          lineage: {
+            parentThreadId,
+            relationshipToParent: parentThreadId === null ? null : "subagent",
+            rootThreadId: parentThreadId ?? threadId,
+          },
           forkedFrom: null,
           createdAt: now,
           updatedAt: now,
@@ -132,10 +139,70 @@ const createThread = Effect.gen(function* () {
   });
 });
 
+it.effect("keeps an unanswered delegated question available after the provider completes", () =>
+  Effect.gen(function* () {
+    yield* createThread(ThreadId.make("thread:ingest-parent"));
+    const now = yield* DateTime.now;
+    const ids = yield* IdAllocator.IdAllocatorV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+    const providerTurnId = ProviderTurnId.make("provider-turn:question");
+    const providerSessionId = ProviderSessionId.make("provider-session:question");
+    const nodeId = NodeId.make("node:question");
+    const request = {
+      id: RuntimeRequestId.make("request:question"),
+      nodeId,
+      providerTurnId,
+      nativeRequestRef: null,
+      kind: "user_input",
+      status: "pending",
+      responseCapability: { type: "live", providerSessionId },
+      createdAt: now,
+      resolvedAt: null,
+    } as const;
+    yield* sink.write({
+      events: [
+        {
+          id: yield* ids.allocate.event({ threadId }),
+          type: "runtime-request.updated",
+          threadId,
+          nodeId,
+          occurredAt: now,
+          payload: request,
+        },
+      ],
+    });
+    const events = yield* ingestor.normalize({
+      providerSessionId,
+      providerInstanceId: instanceId,
+      threadId,
+      event: {
+        type: "provider_turn.updated",
+        driver: ProviderDriverKind.make("acp"),
+        providerTurn: {
+          id: providerTurnId,
+          providerThreadId: ProviderThreadId.make("provider-thread:question"),
+          nodeId,
+          runAttemptId: null,
+          nativeTurnRef: null,
+          ordinal: 1,
+          status: "completed",
+          startedAt: now,
+          completedAt: now,
+        },
+      },
+    });
+    assert.deepEqual(
+      events.flatMap((event) => (event.type === "runtime-request.updated" ? [event.payload] : [])),
+      [{ ...request, responseCapability: { type: "message" } }],
+    );
+  }).pipe(Effect.provide(layer)),
+);
+
 describe("ProviderEventIngestor plan updates", () => {
   it.effect("records the run that reported each todo list update", () =>
     Effect.gen(function* () {
-      yield* createThread;
+      yield* createThread();
       assert.equal(yield* reportedBy(laterRunId), laterRunId);
       assert.equal(yield* reportedBy(originRunId), originRunId);
     }).pipe(Effect.provide(layer)),
@@ -147,7 +214,7 @@ describe("ProviderEventIngestor progress writes", () => {
     "stores tool nodes, command items and messages exactly as the JSON event codec encodes them",
     () =>
       Effect.gen(function* () {
-        yield* createThread;
+        yield* createThread();
         const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
         const eventStore = yield* EventStore.EventStoreV2;
         const sql = yield* SqlClient.SqlClient;

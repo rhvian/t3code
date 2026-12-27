@@ -245,6 +245,7 @@ export type ProjectionRecoveryKind =
   | "queued-runs"
   | "runtime"
   | "restart-continuations"
+  | "subagent-orphans"
   | "subagent-results"
   | "delegated-completions"
   | "unread-steers";
@@ -7852,6 +7853,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE CASE WHEN json_valid(payload_json)
                   THEN json_type(payload_json, '$.delegatedCompletion.delivery') = 'object'
                   ELSE 0 END
+              `;
+            case "subagent-orphans":
+              return sql`
+                SELECT DISTINCT task.thread_id
+                FROM orchestration_v2_projection_subagents AS task
+                WHERE task.child_thread_id IS NOT NULL
+                  AND task.status IN ('idle', 'pending', 'running', 'waiting')
+                  AND CASE WHEN json_valid(task.payload_json) THEN
+                    json_extract(task.payload_json, '$.origin') = 'app_owned'
+                    AND json_extract(task.payload_json, '$.result') IS NULL
+                    ELSE 0 END
+                  AND NOT EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_runs AS run
+                    WHERE run.thread_id = task.child_thread_id
+                  )
               `;
             case "subagent-results":
               return sql`

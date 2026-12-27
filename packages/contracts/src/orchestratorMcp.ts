@@ -227,7 +227,7 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
 });
 export type OrchestratorMcpDelegateTaskInput = typeof OrchestratorMcpDelegateTaskInput.Type;
 
-/** Why `t3_thread_send` refused a thread whose turn waits on these live questions. */
+/** Why `t3_thread_send` refused a thread with these unanswered questions. */
 export const orchestratorMcpQuestionBlocksSend = (
   threadId: string,
   requestIds: ReadonlyArray<string>,
@@ -305,9 +305,12 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   link: Schema.optional(Schema.String),
   childRunId: Schema.NullOr(RunId),
   childNodeId: NodeId,
-  status: OrchestratorMcpDelegatedTaskStatus.annotate({
+  status: Schema.Union([
+    OrchestratorMcpDelegatedTaskStatus,
+    Schema.Literal("outcome_unknown"),
+  ]).annotate({
     description:
-      "starting means the child's provider has not started its turn yet, so no work has begun.",
+      "starting means the provider has not started work. outcome_unknown means the wait expired before a terminal result was confirmed.",
   }),
   workState: Schema.Literals(["working", "waiting_for_children", "result_available"]),
   hasPendingChildRuns: Schema.Boolean,

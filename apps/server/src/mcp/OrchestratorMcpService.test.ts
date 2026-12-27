@@ -1895,7 +1895,12 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         assert.isFalse(yield* Deferred.isDone(returned));
         yield* TestClock.adjust(Duration.millis(1));
         const result = yield* Fiber.join(waiting);
-        assert.include(result, { taskId, childThreadId, status: "running", waitTimedOut: true });
+        assert.include(result, {
+          taskId,
+          childThreadId,
+          status: "outcome_unknown",
+          waitTimedOut: true,
+        });
         assert.include((yield* Ref.get(dispatched)).at(-1), {
           type: "delegated_task.wake-policy",
           completionWake: "always",
