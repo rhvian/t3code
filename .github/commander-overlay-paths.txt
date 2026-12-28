@@ -1,5 +1,6 @@
-
 .env.example
+.github/commander-overlay-paths.txt
+.github/commander-release.json
 README.md
 README.zh-CN.md
 apps/desktop/package.json
@@ -68,14 +69,19 @@ apps/server/src/relay/AgentAwarenessRelay.ts
 apps/server/src/server.ts
 apps/server/src/telemetry/AnalyticsService.test.ts
 apps/server/src/telemetry/AnalyticsService.ts
+apps/server/src/terminal/Manager.ts
 apps/web/package.json
+apps/web/src/components/ThreadTerminalDrawer.tsx
 apps/web/src/themeCss.browser.test.ts
 apps/web/src/themeCss.ts
 docs/user/subagents.md
 docs/user/telemetry.md
 evals/mcp-tool-use/backgroundWait.ts
+packages/client-runtime/src/state/terminalOutput.ts
 packages/contracts/package.json
 packages/contracts/src/orchestratorMcp.ts
+packages/contracts/src/terminal.test.ts
+packages/contracts/src/terminal.ts
 packages/provider-cursor/src/server/CursorUsageAccounts.ts
 packages/provider-cursor/src/server/usageLimits.test.ts
 packages/provider-cursor/src/server/usageLimits.ts
@@ -84,4 +90,5 @@ packages/provider-opencode/src/server/usageLimits.ts
 packages/shared/src/otelEnvironment.test.ts
 packages/shared/src/otelEnvironment.ts
 packages/shared/src/t3McpToolPresentation.ts
+packages/terminal-ghostty/src/surface.ts
 scripts/build-desktop-artifact.ts
