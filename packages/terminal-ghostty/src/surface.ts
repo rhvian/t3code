@@ -559,17 +559,16 @@ export function terminalSelectionAutoscrollRows(
   return Math.sign(ramp) + Math.round(ramp * (SELECTION_AUTOSCROLL_MAX_ROWS - 1));
 }
 
-function terminalWheelArrowData(rows: number, applicationCursorKeys: boolean): string {
+/**
+ * SGR mouse wheel report for alternate-screen apps that never enabled mouse
+ * tracking (Codex fullscreen): the Ghostty encoder returns "" without a
+ * tracking mode, and arrow keys only move the composer history, so the
+ * transcript never scrolls. Synthesize button 64/65 at the pointer cell.
+ */
+export function terminalWheelMouseData(rows: number, col: number, row: number): string {
   if (rows === 0) return "";
-  const sequence =
-    rows < 0
-      ? applicationCursorKeys
-        ? "\u001bOA"
-        : "\u001b[A"
-      : applicationCursorKeys
-        ? "\u001bOB"
-        : "\u001b[B";
-  return sequence.repeat(Math.abs(rows));
+  const button = rows < 0 ? 64 : 65;
+  return `\u001b[<${button};${Math.max(1, col)};${Math.max(1, row)}M`.repeat(Math.abs(rows));
 }
 
 function ghosttyMouseButton(button: number): number | null {
@@ -2260,8 +2259,16 @@ export class GhosttyTerminalSurface {
       return;
     }
     if (target === "alternate") {
-      // Alternate screens have no scrollback; send arrow keys like xterm.
-      this.options.onData(terminalWheelArrowData(rows, this.core.isApplicationCursorKeys()));
+      const bounds = this.canvas.getBoundingClientRect();
+      const col = Math.floor((event.clientX - bounds.left - CONTENT_PADDING) / this.metrics.width) + 1;
+      const row = Math.floor((event.clientY - bounds.top - this.originY) / this.metrics.height) + 1;
+      this.options.onData(
+        terminalWheelMouseData(
+          rows,
+          Math.min(Math.max(1, col), Math.max(1, this.cols)),
+          Math.min(Math.max(1, row), Math.max(1, this.rows)),
+        ),
+      );
       return;
     }
     this.scrollViewport(rows);
