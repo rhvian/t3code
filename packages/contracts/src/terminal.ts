@@ -198,7 +198,15 @@ export function terminalModesAfter(
     }
     if (cursor >= end) break;
     const final = text[cursor]!;
-    if (priv && (final === "h" || final === "l")) {
+    if (!priv && final === "p" && text.slice(paramsStart, cursor) === "!") {
+      // DECSTR soft reset: cursor keys/keypad/synchronized output reset and the
+      // cursor is shown, but alternate screen, mouse and bracketed paste stay.
+      const set = ensure();
+      set.delete(1);
+      set.delete(66);
+      set.delete(2026);
+      set.add(25);
+    } else if (priv && (final === "h" || final === "l")) {
       for (const part of text.slice(paramsStart, cursor).split(";")) {
         const mode = Number(part);
         if (!TRACKED_TERMINAL_MODES.has(mode)) continue;

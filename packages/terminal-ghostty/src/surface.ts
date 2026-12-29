@@ -571,6 +571,20 @@ export function terminalWheelMouseData(rows: number, col: number, row: number): 
   return `\u001b[<${button};${Math.max(1, col)};${Math.max(1, row)}M`.repeat(Math.abs(rows));
 }
 
+/** Cap real mouse-tracking wheel reports per event; a fast wheel must not flood the PTY. */
+export const MAX_WHEEL_ROWS_PER_EVENT = 5;
+
+/**
+ * Page key for alternate-screen apps without mouse tracking (Codex fullscreen):
+ * synthesized SGR reports are dropped because the app never enabled mouse
+ * capture, but PgUp/PgDn scroll its transcript. One page per call; the caller
+ * throttles repeats.
+ */
+export function terminalWheelPageData(rows: number): string {
+  if (rows === 0) return "";
+  return rows < 0 ? "\u001b[5~" : "\u001b[6~";
+}
+
 function ghosttyMouseButton(button: number): number | null {
   switch (button) {
     case 0:
@@ -778,6 +792,8 @@ export class GhosttyTerminalSurface {
   private middleClickHandled = false;
   private wheelRemainder = 0;
   private wheelTarget: "viewport" | "mouse" | "alternate" | null = null;
+  private lastWheelPageAt = 0;
+  private lastWheelPageDirection = 0;
   private touchScroll: {
     pointerId: number;
     startX: number;
@@ -993,6 +1009,8 @@ export class GhosttyTerminalSurface {
     this.lastMouseMotionData = null;
     this.wheelRemainder = 0;
     this.wheelTarget = null;
+    this.lastWheelPageAt = 0;
+    this.lastWheelPageDirection = 0;
     this.findCache = null;
     this.core.resetAndWrite(data);
     this.synchronizeMouseTrackingState();
@@ -2255,20 +2273,16 @@ export class GhosttyTerminalSurface {
     if (rows === 0) return;
     if (target === "mouse") {
       const button = rows < 0 ? 4 : 5;
-      this.sendMouse("press", button, event, Math.abs(rows));
+      this.sendMouse("press", button, event, Math.min(Math.abs(rows), MAX_WHEEL_ROWS_PER_EVENT));
       return;
     }
     if (target === "alternate") {
-      const bounds = this.canvas.getBoundingClientRect();
-      const col = Math.floor((event.clientX - bounds.left - CONTENT_PADDING) / this.metrics.width) + 1;
-      const row = Math.floor((event.clientY - bounds.top - this.originY) / this.metrics.height) + 1;
-      this.options.onData(
-        terminalWheelMouseData(
-          rows,
-          Math.min(Math.max(1, col), Math.max(1, this.cols)),
-          Math.min(Math.max(1, row), Math.max(1, this.rows)),
-        ),
-      );
+      const direction = rows < 0 ? -1 : 1;
+      const now = Date.now();
+      if (direction === this.lastWheelPageDirection && now - this.lastWheelPageAt < 120) return;
+      this.lastWheelPageDirection = direction;
+      this.lastWheelPageAt = now;
+      this.options.onData(terminalWheelPageData(rows));
       return;
     }
     this.scrollViewport(rows);

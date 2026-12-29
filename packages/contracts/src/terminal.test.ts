@@ -9,6 +9,7 @@ import {
   TERMINAL_WRITE_MAX_LENGTH,
   TerminalAttachInput,
   TerminalOpenInput,
+  terminalModesAfter,
   terminalSequenceStateAfter,
 } from "./terminal.ts";
 
@@ -89,5 +90,12 @@ describe("terminal mode preservation across history trimming", () => {
   it("does not restore modes that were turned off before the cut", () => {
     const history = "\u001b[?1049h\u001b[?1049l" + "x".repeat(500);
     expect(retainTerminalSnapshotHistory(history, 100).history).not.toContain("1049");
+  });
+  it("DECSTR soft reset keeps alternate screen and mouse modes", () => {
+    const modes = terminalModesAfter(
+      new Set(),
+      "\u001b[?1049h\u001b[?1003;1006h\u001b[?1h\u001b[?2026h\u001b[!p",
+    );
+    expect([...modes].sort((a, b) => a - b)).toEqual([25, 1003, 1006, 1049]);
   });
 });

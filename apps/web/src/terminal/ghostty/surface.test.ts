@@ -20,7 +20,9 @@ import {
   resolveTerminalMouseData,
   terminalLinkAtPositionWithRange,
   terminalWheelDeltaRows,
+  MAX_WHEEL_ROWS_PER_EVENT,
   terminalWheelMouseData,
+  terminalWheelPageData,
   GhosttyTerminalSurface,
   type GhosttyTerminalSurfaceOptions,
 } from "@t3tools/terminal-ghostty/surface";
@@ -1145,7 +1147,7 @@ describe("GhosttyTerminalSurface visibility", () => {
     });
     surface.scrollbar.dispatchEvent(wheel);
     expect(wheel.defaultPrevented).toBe(true);
-    expect(harness.onData).toHaveBeenCalledWith(expect.stringContaining("\x1b[B"));
+    expect(harness.onData).toHaveBeenCalledWith("\x1b[6~");
   });
 
   it("sends one mouse wheel report per scrolled row in a single write", async () => {
@@ -1421,6 +1423,15 @@ describe("terminalWheelMouseData", () => {
     expect(terminalWheelMouseData(-3, 10, 5)).toBe("\x1b[<64;10;5M".repeat(3));
     expect(terminalWheelMouseData(2, 1, 1)).toBe("\x1b[<65;1;1M".repeat(2));
     expect(terminalWheelMouseData(0, 10, 5)).toBe("");
+  });
+});
+
+describe("terminalWheelPageData", () => {
+  it("sends one PgUp/PgDn for alternate-screen apps without mouse tracking", () => {
+    expect(terminalWheelPageData(-3)).toBe("\x1b[5~");
+    expect(terminalWheelPageData(2)).toBe("\x1b[6~");
+    expect(terminalWheelPageData(0)).toBe("");
+    expect(MAX_WHEEL_ROWS_PER_EVENT).toBe(5);
   });
 });
 
