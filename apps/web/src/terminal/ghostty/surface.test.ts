@@ -1419,8 +1419,9 @@ describe("terminalWheelDeltaRows", () => {
 });
 
 describe("terminalWheelMouseData", () => {
-  it("synthesizes SGR wheel reports for alternate-screen apps without mouse tracking", () => {
+  it("clamps synthesized SGR wheel reports per event", () => {
     expect(terminalWheelMouseData(-3, 10, 5)).toBe("\x1b[<64;10;5M".repeat(3));
+    expect(terminalWheelMouseData(-12, 10, 5)).toBe("\x1b[<64;10;5M".repeat(5));
     expect(terminalWheelMouseData(2, 1, 1)).toBe("\x1b[<65;1;1M".repeat(2));
     expect(terminalWheelMouseData(0, 10, 5)).toBe("");
   });

@@ -560,15 +560,15 @@ export function terminalSelectionAutoscrollRows(
 }
 
 /**
- * SGR mouse wheel report for alternate-screen apps that never enabled mouse
- * tracking (Codex fullscreen): the Ghostty encoder returns "" without a
- * tracking mode, and arrow keys only move the composer history, so the
- * transcript never scrolls. Synthesize button 64/65 at the pointer cell.
+ * Clamped SGR mouse wheel report for alternate-screen apps that have SGR mouse
+ * tracking enabled. Kept exported for callers/tests; clamped so one wheel tick
+ * cannot flood the PTY.
  */
 export function terminalWheelMouseData(rows: number, col: number, row: number): string {
   if (rows === 0) return "";
   const button = rows < 0 ? 64 : 65;
-  return `\u001b[<${button};${Math.max(1, col)};${Math.max(1, row)}M`.repeat(Math.abs(rows));
+  const count = Math.min(Math.abs(rows), MAX_WHEEL_ROWS_PER_EVENT);
+  return `\u001b[<${button};${Math.max(1, col)};${Math.max(1, row)}M`.repeat(count);
 }
 
 /** Cap real mouse-tracking wheel reports per event; a fast wheel must not flood the PTY. */
